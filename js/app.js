@@ -1,7 +1,7 @@
 /* Estado persistente */
 const Store = (() => {
   const KEY = 'calistenia.v1';
-  const def = () => ({ profile: null, plan: null, sessions: [], body: [], settings: { sound: true, vibrate: true, auto: true, prep: 5, theme: 'auto' }, active: null });
+  const def = () => ({ profile: null, plan: null, sessions: [], body: [], settings: { sound: true, vibrate: true, auto: true, prep: 5, theme: 'auto' }, active: null, health: {} });
   let s;
   try { s = { ...def(), ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch (e) { s = def(); }
   s.settings = { ...def().settings, ...(s.settings || {}) };
@@ -93,7 +93,7 @@ const App = (() => {
       $('#tabbar').innerHTML = '';
     } else {
       app.className = '';
-      const V = { home: viewHome, plan: viewPlan, progress: viewProgress, library: viewLibrary, profile: viewProfile }[view] || viewHome;
+      const V = { home: viewHome, plan: viewPlan, health: () => Health.view(), progress: viewProgress, library: viewLibrary, profile: viewProfile }[view] || viewHome;
       app.innerHTML = V();
       $('#tabbar').innerHTML = tabbar();
     }
@@ -104,11 +104,12 @@ const App = (() => {
     const I = {
       home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
       plan: '<rect x="5" y="4" width="14" height="17" rx="2.5"/><path d="M9 3.5h6v3H9zM8.5 11h7M8.5 15h5"/>',
+      health: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>',
       progress: '<path d="M3 20h18M6 20v-7M11 20V8M16 20v-4M20 20V5"/>',
       library: '<path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5zM5 19.5A1.5 1.5 0 0 0 6.5 21H19"/>',
       profile: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.4-4 4.4-6 8-6s6.6 2 8 6"/>',
     };
-    const tabs = [['home', 'Inicio'], ['plan', 'Rutina'], ['progress', 'Progreso'], ['library', 'Ejercicios'], ['profile', 'Perfil']];
+    const tabs = [['home', 'Inicio'], ['plan', 'Rutina'], ['health', 'Salud'], ['progress', 'Progreso'], ['library', 'Ejercicios'], ['profile', 'Perfil']];
     return `<nav class="tabbar"><div class="in">${tabs.map(([k, n]) => `<button class="tab ${view === k ? 'on' : ''}" data-act="tab" data-v="${k}" aria-label="${n}"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true">${I[k]}</svg>${n}</button>`).join('')}</div></nav>`;
   }
 
@@ -330,7 +331,7 @@ const App = (() => {
       hero = `<div class="card hero"><div class="phase">Hoy</div><h2>✓ Sesión completada</h2><p class="muted">${esc(doneToday.dayName)} · ${U.fmt(doneToday.duration)} · ${doneToday.entries.reduce((a, e) => a + e.sets.filter(x => x.done).length, 0)} series</p><p class="small">Descansa, come bien y duerme. Mañana más.</p></div>`;
     } else if (di >= 0) {
       const d = plan.days[di];
-      hero = `<div class="card hero"><div class="phase">Hoy toca</div><h2>${esc(d.name)}</h2><p class="muted small">~${Planner.estimateMin(d)} min en total</p>
+      hero = `<div class="card hero"><div class="phase">Hoy toca</div><h2>${esc(d.name)}</h2><p class="muted small">~${Planner.estimateMin(d)} min en total</p>${Health.tiredNote()}
         <div class="hero-fig">${Fig.svg(d.items[0].exId, { animate: true })}</div>
         <div class="flow"><span>Calentamiento<br><b>${Planner.mobMin(d.warmup)} min</b></span><span>${d.items.length} ejercicios${d.finisher ? ' + finisher' : ''}<br><b>${Math.max(1, Planner.estimateMin(d) - Planner.mobMin(d.warmup) - Planner.mobMin(d.cooldown))} min</b></span><span>Estiramientos<br><b>${Planner.mobMin(d.cooldown)} min</b></span></div>
         <button class="btn primary lg block" data-act="start" data-d="${di}">▶ Empezar entrenamiento</button>${window.Music ? Music.heroLink() : ''}</div>`;
@@ -339,11 +340,12 @@ const App = (() => {
       hero = `<div class="card hero"><div class="phase">Hoy</div><h2>Día de descanso 😌</h2><p class="muted small">Próxima sesión: <b>${Planner.DAYS[next.weekday]}</b> · ${esc(next.name)}</p><p class="small">Caminar, estirar o movilidad suave ayudan a recuperar.</p><button class="btn ghost block" data-act="pick-day">Entrenar igualmente</button></div>`;
     }
     const s = stats();
-    const recos = Planner.recommendations(p, plan, st.sessions);
+    const recos = Planner.recommendations(p, plan, st.sessions, Health.summary(7));
     const lastChanges = (st.sessions[st.sessions.length - 1]?.changes || []).filter(c => !c.applied);
     return `
       <div class="top"><div><div class="small muted">${new Date().toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' })}</div><h1>${p.name ? 'Hola, ' + esc(p.name) : hello}</h1><p class="hand" style="margin:4px 0 0">Ven por el sudor, quédate por el progreso.</p></div></div>
       ${hero}
+      ${Health.homeCard()}
       ${S().settings.hideHowto ? '' : `<div class="card howto"><div class="row between"><h3 style="margin:0">Cómo funciona</h3><button class="icon-btn" data-act="hide-howto" aria-label="Cerrar la ayuda">✕</button></div>
         <ol><li><span><b>Pulsa «Empezar entrenamiento».</b> La sesión te guía paso a paso: calentamiento, ejercicios y estiramientos.</span></li>
         <li><span><b>Cada ejercicio espera a que pulses ▶ Empezar.</b> Al terminar una serie, anota cuántas has hecho.</span></li>
@@ -364,7 +366,7 @@ const App = (() => {
 
   function allRecos() {
     const st = S();
-    const recos = Planner.recommendations(st.profile, st.plan, st.sessions);
+    const recos = Planner.recommendations(st.profile, st.plan, st.sessions, Health.summary(7));
     const cats = [...new Set(recos.map(r => r.cat))];
     openSheet(`<div class="sheet-head"><h2>Recomendaciones</h2><button class="icon-btn" data-act="close">✕</button></div>
       ${cats.map(c => `<div class="section-title">${c}</div><div class="card tight">${recos.filter(r => r.cat === c).map(recoHtml).join('')}</div>`).join('')}
@@ -599,7 +601,7 @@ const App = (() => {
   }
 
   const actions = {
-    tab: el => go(el.dataset.v),
+    tab: el => { if (el.dataset.v === 'health') Health.resetDay(); go(el.dataset.v); },
     mob: el => mobSheet(el.dataset.id),
     install: async () => { if (!installEvt) return; installEvt.prompt(); try { await installEvt.userChoice; } catch (e) { /* noop */ } installEvt = null; render(); },
     'copy-url': () => { try { navigator.clipboard.writeText(APP_URL).then(() => toast('Dirección copiada'), () => toast('Mantén pulsada la dirección para copiarla')); } catch (e) { toast('Mantén pulsada la dirección para copiarla'); } },
@@ -751,7 +753,7 @@ const App = (() => {
     if (S().plan && S().profile && Planner.refreshMobility(S().plan, S().profile)) Store.save();
     if (window.Music) Music.handleRedirect();
     const h = location.hash.slice(1);
-    if (['home', 'plan', 'progress', 'library', 'profile'].includes(h)) view = h;
+    if (['home', 'plan', 'health', 'progress', 'library', 'profile'].includes(h)) view = h;
     render();
     if (S().active && S().profile) setTimeout(() => toast('Tienes un entrenamiento a medias'), 400);
   }

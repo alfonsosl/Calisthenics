@@ -307,7 +307,7 @@ const Planner = (() => {
     return { bmr: Math.round(base), tdee: Math.round(tdee), target: Math.round(target / 10) * 10, note, prot: prot.map(x => Math.round(x * refW)), water: Math.round((refW * 35 + 500) / 100) / 10 };
   }
 
-  function recommendations(p, plan, sessions) {
+  function recommendations(p, plan, sessions, hs) {
     const R = [];
     const add = (cat, icon, title, text, prio = 2) => R.push({ cat, icon, title, text, prio });
     const b = bmi(p);
@@ -348,7 +348,12 @@ const Planner = (() => {
     if (b && b < 18.5) add('Nutrición', '⚖️', 'IMC bajo', 'Prioriza comer suficiente: añade frutos secos, aceite de oliva y una comida extra. Con déficit de energía apenas ganarás fuerza.', 1);
 
     // Descanso y hábitos
-    if (p.sleep && p.sleep < 7) add('Hábitos', '😴', 'Duerme más', `Duermes ~${p.sleep} h. Con menos de 7 h la recuperación y la fuerza se resienten. Objetivo: 7-9 h con horario regular y sin pantallas 30-60 min antes.`, 0);
+    // Si hay registro de sueño reciente, se usa en lugar del dato del cuestionario
+    const sleepH = hs && hs.sleepH != null ? hs.sleepH : p.sleep;
+    const src = hs && hs.sleepH != null ? 'según tu registro de esta semana' : 'según tu perfil';
+    if (sleepH && sleepH < 7) add('Hábitos', '😴', 'Duerme más', `Duermes ~${sleepH.toFixed ? sleepH.toFixed(1) : sleepH} h (${src}). Con menos de 7 h la recuperación y la fuerza se resienten. Objetivo: 7-9 h con horario regular y sin pantallas 30-60 min antes.`, 0);
+    if (hs && hs.food != null && hs.food < 60) add('Nutrición', '🥗', 'Tu alimentación de esta semana', `Puntuación media ${Math.round(hs.food)}/100 en tu registro. Prioriza comidas caseras con verdura y proteína, y sustituye el picoteo por fruta o yogur.`, 1);
+    if (hs && hs.n === 0) add('Hábitos', '📝', 'Registra sueño y comidas', 'En la pestaña Salud puedes anotar cómo duermes y comes en menos de un minuto al día. Así las recomendaciones se ajustan a tus datos reales.', 2);
     if (p.stress === 'high') add('Hábitos', '🧘', 'Estrés alto', 'El estrés también fatiga. En semanas malas reduce el volumen en lugar de saltarte la sesión, y termina con 2-3 min de respiración diafragmática.', 1);
     if (p.activity === 'sedentary') add('Hábitos', '🚶', 'Muévete fuera del entrenamiento', 'Suma pasos poco a poco (objetivo 7.000-10.000/día) y levántate cada 45-60 min si trabajas sentado. Mejora salud y recuperación.', 1);
     if (p.goal === 'perder_grasa') add('Hábitos', '👟', 'El NEAT importa', 'Caminar a diario quema más calorías a la semana que los finishers de alta intensidad. Combina ambos.', 2);

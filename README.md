@@ -14,6 +14,7 @@ App móvil (PWA) de entrenamiento de calistenia con poco material. Funciona sin 
 - **Modo entrenamiento** (subaplicación a pantalla completa): cada ejercicio, calentamiento y estiramiento empieza parado y arranca con **▶ Empezar**; se puede pausar y reanudar. Botón **✋ Parar** siempre visible: detiene el tiempo (y la música) y permite continuar, pasar a una variante más fácil, saltar el ejercicio por molestias o terminar, con avisos de seguridad. Confirmación antes de saltar series o ejercicios. Cuenta atrás de descansos (±15 s), cronómetro para isométricos, finisher por intervalos, pitidos, vibración y pantalla siempre encendida.
 - **Música con Spotify**: guarda tu playlist y ábrela con un toque; opcionalmente (Premium) controla la reproducción desde la app con la Web API oficial (OAuth PKCE, sin servidor), con pausa automática al pulsar «Parar».
 - **Progresión automática** (doble progresión): al completar todas las series en el máximo del rango sube a la siguiente variante; dos sesiones muy por debajo del objetivo bajan un nivel.
+- **Salud**: registro diario de sueño (hora de acostarse y levantarse, horas, calidad y energía) y alimentación (calidad de cada comida, proteína, agua, fruta y verdura). Puntuación diaria, gráficas de 14 días y conclusiones automáticas, incluida la relación entre sueño y rendimiento en los entrenamientos. Registro rápido del sueño desde Inicio.
 - **Progreso**: sesiones por semana, evolución por ejercicio, récords, peso corporal e historial.
 - **Recomendaciones**: energía (Mifflin-St Jeor), proteína, hidratación, sueño, estrés, volumen, material que conviene comprar, lesiones y avisos según el historial (estancamiento, descarga, inactividad).
 - Exportar/importar copia de seguridad en JSON. Tema claro/oscuro.
@@ -67,6 +68,7 @@ js/planner.js         Evaluación de nivel, generación de rutina, progresión y
 js/app.js             Interfaz: cuestionario, inicio, rutina, progreso, biblioteca, perfil
 js/workout.js         Modo entrenamiento con temporizadores y botón de parada
 js/music.js           Integración con Spotify
+js/health.js          Registro de sueño y alimentación
 ```
 
 > Aviso: la app ofrece recomendaciones generales y no sustituye el consejo de profesionales sanitarios.
