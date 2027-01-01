@@ -1,15 +1,57 @@
 /* Estado persistente */
 const Store = (() => {
   const KEY = 'calistenia.v1';
-  const def = () => ({ profile: null, plan: null, sessions: [], body: [], settings: { sound: true, vibrate: true, auto: true, prep: 5, theme: 'auto' }, active: null });
-  let s;
-  try { s = { ...def(), ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch (e) { s = def(); }
-  s.settings = { ...def().settings, ...(s.settings || {}) };
+  const def = () => ({
+    profile: null,
+    plan: null,
+    sessions: [],
+    body: [],
+    wellness: {
+      dietPref: 'omnivora',
+      mealsPerDay: 4,
+      sleepTarget: 8,
+      wakeTime: '07:30',
+      days: {},
+    },
+    todayAdapt: null,
+    settings: { sound: true, vibrate: true, auto: true, prep: 5, theme: 'auto', hideInstall: false },
+    active: null,
+  });
+
+  function mergeState(raw) {
+    const base = def();
+    const obj = raw && typeof raw === 'object' ? raw : {};
+    const out = { ...base, ...obj };
+    out.settings = { ...base.settings, ...(obj.settings || {}) };
+    out.wellness = {
+      ...base.wellness,
+      ...(obj.wellness || {}),
+      days: { ...(obj.wellness?.days || {}) },
+    };
+    return out;
+  }
+
+  let rawLoaded = {};
+  try { rawLoaded = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { rawLoaded = {}; }
+  let hadSleepTarget = !!(rawLoaded.wellness && rawLoaded.wellness.sleepTarget != null);
+  let s = mergeState(rawLoaded);
+
   return {
     get: () => s,
-    save() { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) { /* almacenamiento no disponible */ } },
-    reset() { s = def(); this.save(); },
-    replace(obj) { s = { ...def(), ...obj }; s.settings = { ...def().settings, ...(obj.settings || {}) }; this.save(); },
+    hadSleepTarget: () => hadSleepTarget,
+    save() {
+      try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) { /* almacenamiento no disponible */ }
+    },
+    reset() {
+      hadSleepTarget = false;
+      s = def();
+      this.save();
+    },
+    replace(obj) {
+      hadSleepTarget = !!(obj && obj.wellness && obj.wellness.sleepTarget != null);
+      s = mergeState(obj);
+      this.save();
+    },
   };
 })();
 
@@ -17,6 +59,11 @@ const Store = (() => {
 const U = {
   esc: s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
   fmt: sec => { sec = Math.max(0, Math.round(sec)); const m = Math.floor(sec / 60), s = sec % 60; return `${m}:${String(s).padStart(2, '0')}`; },
+  dateKey: d => {
+    const x = d instanceof Date ? d : new Date(d);
+    return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+  },
+  todayKey: () => U.dateKey(new Date()),
   todayIdx: () => (new Date().getDay() + 6) % 7,
   dayStart: d => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x.getTime(); },
   weekStart: d => { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x.getTime(); },
@@ -30,27 +77,137 @@ const App = (() => {
   const $ = s => document.querySelector(s);
   const S = () => Store.get();
   const { esc } = U;
+
   let view = 'home';
   let ob = null; // borrador del cuestionario
   let skipPop = false;
   let obStep = 0;
-  const ui = { libFam: 'all', libLvl: 'all', libMine: true, progEx: null, openDay: null, sheet: null };
+
+  // Borradores efímeros de hojas modales
+  let schedDraft = null;
+  let timeDraft = null;
+  let pickDur = null;
+  let profileDraft = null;
+
+  const ui = {
+    planSub: 'plan',
+    libQuery: '',
+    libFam: 'all',
+    libLvl: 'all',
+    libMine: true,
+    progEx: null,
+    openDay: null,
+    sheet: null,
+  };
+
+  /* ---------------- Iconos SVG nítidos ---------------- */
+  const NAV_ICONS = {
+    home: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.5V20a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1V9.5"/><path d="M9.5 21v-6h5v6"/></svg>',
+    plan: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="17" rx="2.5"/><path d="M9 2.5h6"/><path d="M8.5 10h7"/><path d="M8.5 14h7"/><path d="M8.5 18h4"/></svg>',
+    wellness: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21c4.5 0 8-3.4 8-8 0-5.2-5.5-9.5-8-10-2.5.5-8 4.8-8 10 0 4.6 3.5 8 8 8Z"/><path d="M12 10v11"/><path d="M12 15.5 15.5 12"/></svg>',
+    progress: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16"/><path d="M7 16v-4"/><path d="M12 16V8"/><path d="M17 16v-6"/><path d="m6.5 9.5 4.5-3.5 3.5 2 3.5-3"/></svg>',
+    profile: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20c.8-4 3.9-6 7.5-6s6.7 2 7.5 6"/></svg>',
+  };
+
+  const ICO = {
+    gear: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>',
+    edit: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+    clock: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+    calendar: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2.5"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>',
+    search: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+    x: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>',
+  };
+
+  /* ---------------- Helpers internos ---------------- */
+  const normText = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const pluralWeekday = w => {
+    const n = Planner.DAYS[w].toLowerCase();
+    return (w === 5 || w === 6) ? n + 's' : n;
+  };
+  const clampMin = v => Math.max(10, Math.min(90, Math.round((+v || 45) / 5) * 5));
+
+  function getTodayAdapt(di) {
+    const st = S();
+    if (!st.todayAdapt || di < 0 || !st.plan?.days?.[di]) return null;
+    if (st.todayAdapt.dateKey !== U.todayKey() || st.todayAdapt.dayIndex !== di) return null;
+    return st.todayAdapt;
+  }
+
+  function resolveDay(di) {
+    const st = S();
+    const baseDay = st.plan?.days?.[di];
+    if (!baseDay) return null;
+    const baseTarget = baseDay.targetMinutes || Planner.getDayTargetMin(st.profile, baseDay.weekday);
+    const adapt = getTodayAdapt(di);
+    const day = adapt
+      ? Planner.adaptDayForToday(baseDay, adapt.minutes, st.profile, st.plan.levels, { light: !!adapt.light })
+      : baseDay;
+    const activeTarget = adapt ? adapt.minutes : baseTarget;
+    return { day, baseDay, adapt, baseTarget, activeTarget, estMin: Planner.estimateMin(day) };
+  }
+
+  function migrateState() {
+    const st = S();
+    let changed = false;
+    if (st.profile) {
+      if (!Store.hadSleepTarget()) {
+        st.wellness.sleepTarget = Math.min(9, Math.max(7, Math.round((+st.profile.sleep || 8) * 2) / 2));
+        changed = true;
+      }
+      if (!st.profile.dayMinutes || typeof st.profile.dayMinutes !== 'object') {
+        st.profile.dayMinutes = {};
+        changed = true;
+      }
+      if (st.plan && Array.isArray(st.plan.days)) {
+        for (const d of st.plan.days) {
+          if (d.targetMinutes == null) {
+            d.targetMinutes = Planner.getDayTargetMin(st.profile, d.weekday);
+            changed = true;
+          }
+        }
+        if (Planner.refreshMobility(st.plan, st.profile)) changed = true;
+      }
+      if (st.todayAdapt && st.todayAdapt.dateKey !== U.todayKey()) {
+        st.todayAdapt = null;
+        changed = true;
+      }
+    }
+    if (changed) Store.save();
+  }
+
+  function hasDisallowedExercise(plan, profile) {
+    if (!plan || !Array.isArray(plan.days)) return false;
+    for (const d of plan.days) {
+      for (const it of d.items || []) {
+        const ex = EX[it.exId];
+        if (!ex || !Planner.allowed(ex, profile)) return true;
+      }
+      if (d.finisher && Array.isArray(d.finisher.ids)) {
+        for (const fid of d.finisher.ids) {
+          const ex = EX[fid];
+          if (!ex || !Planner.allowed(ex, profile)) return true;
+        }
+      }
+    }
+    return false;
+  }
 
   /* ---------------- Bloques reutilizables ---------------- */
-  // Lista numerada de puntos clave; los números coinciden con las marcas de la figura
   function keyList(cues) {
     return `<ol class="keys">${(cues || []).map((c, i) => `<li><span class="kb">${c[0] ? i + 1 : '•'}</span><span>${esc(c[1])}</span></li>`).join('')}</ol>`;
   }
   function safeList(items) {
-    return items && items.length ? `<div class="safe"><b>🛡️ Para no lesionarte</b><ul>${items.map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>` : '';
+    return items && items.length ? `<div class="safe"><b>Para no lesionarte</b><ul>${items.map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>` : '';
   }
   function mobRow(id, kind) {
     const m = MOBILITY[id];
+    if (!m) return '';
     return `<button class="li" data-act="mob" data-id="${id}"><div class="thumb">${Fig.svg(m.fig)}</div><div class="grow"><b>${esc(m.n)}</b><div class="meta">${m.secs} s · ${kind}</div></div><span class="chev">›</span></button>`;
   }
   function mobSheet(id) {
     const m = MOBILITY[id];
-    openSheet(`<div class="sheet-head"><div><h2 style="margin-bottom:4px">${esc(m.n)}</h2><span class="badge">${m.secs} segundos</span></div><button class="icon-btn" data-act="close">✕</button></div>
+    if (!m) return;
+    openSheet(`<div class="sheet-head"><div><h2 style="margin-bottom:4px">${esc(m.n)}</h2><span class="badge">${m.secs} segundos</span></div><button class="icon-btn" data-act="close" aria-label="Cerrar">✕</button></div>
       <div class="fig-hero">${Fig.svg(m.fig, { animate: true, marks: cueMarks(m.cues) })}</div>
       <p>${esc(m.desc)}</p>
       ${m.cues.length ? `<h4>Cómo hacerlo bien</h4>${keyList(m.cues)}` : ''}
@@ -60,12 +217,16 @@ const App = (() => {
   /* ---------------- Instalación ---------------- */
   const APP_URL = 'https://alfonsosl.github.io/Calisthenics/';
   let installEvt = null;
-  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if (view === 'profile' && !ob) render(); });
+  window.addEventListener('beforeinstallprompt', e => {
+    e.preventDefault();
+    installEvt = e;
+    if (view === 'profile' && !ob) render();
+  });
   function installCard() {
     let inFrame = false;
     try { inFrame = window.self !== window.top; } catch (e) { inFrame = true; }
     const standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone;
-    if (standalone) return '<div class="card"><h3>✅ App instalada</h3><p class="small muted" style="margin:0">Ya la estás usando como aplicación. Ábrela desde su icono.</p></div>';
+    if (standalone) return '<div class="card"><h3>App instalada</h3><p class="small muted" style="margin:0">Ya la estás usando como aplicación. Ábrela desde su icono.</p></div>';
     const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
     const android = /Android/.test(navigator.userAgent);
     const steps = {
@@ -73,10 +234,10 @@ const App = (() => {
       ios: ['Abre la dirección de la app en <b>Safari</b> (no desde otra app).', 'Toca <b>Compartir</b> (el cuadrado con la flecha hacia arriba).', 'Baja y elige <b>Añadir a pantalla de inicio</b>.', 'Toca <b>Añadir</b>. El icono aparece en tu pantalla.'],
     };
     const block = (k, t) => `<div class="inst"><b>${t}</b><ol>${steps[k].map(s => `<li>${s}</li>`).join('')}</ol></div>`;
-    return `<div class="card" id="install"><h3>📲 Instalar en el móvil</h3>
+    return `<div class="card" id="install"><h3>Instalar en el móvil</h3>
       <p class="small muted">Instalada funciona como una app normal: icono propio, pantalla completa y sin conexión.</p>
       ${installEvt ? '<button class="btn primary block" data-act="install" style="margin-bottom:12px">Instalar ahora</button>' : ''}
-      ${inFrame ? `<p class="small">Ahora la estás viendo como vista previa dentro de Claude, y desde aquí no se puede instalar. Abre la dirección propia de la app:</p><div class="row" style="margin-bottom:12px"><code class="url grow">${APP_URL}</code><button class="btn sm" data-act="copy-url">Copiar</button></div>` : ''}
+      ${inFrame ? `<p class="small">Ahora estás viendo la app en una vista previa integrada, donde no aparece la opción de instalar. Abre la dirección propia en el navegador de tu móvil:</p><div class="row" style="margin-bottom:12px"><code class="url grow">${APP_URL}</code><button class="btn sm" data-act="copy-url">Copiar</button></div>` : ''}
       ${ios ? block('ios', 'iPhone / iPad') : android ? block('android', 'Android') : block('android', 'Android') + block('ios', 'iPhone / iPad')}
       ${ios || android ? `<details><summary>${ios ? 'Instrucciones para Android' : 'Instrucciones para iPhone'}</summary>${ios ? block('android', 'Android') : block('ios', 'iPhone / iPad')}</details>` : ''}
     </div>`;
@@ -93,7 +254,13 @@ const App = (() => {
       $('#tabbar').innerHTML = '';
     } else {
       app.className = '';
-      const V = { home: viewHome, plan: viewPlan, progress: viewProgress, library: viewLibrary, profile: viewProfile }[view] || viewHome;
+      const V = {
+        home: viewHome,
+        plan: viewPlan,
+        wellness: viewWellness,
+        progress: viewProgress,
+        profile: viewProfile,
+      }[view] || viewHome;
       app.innerHTML = V();
       $('#tabbar').innerHTML = tabbar();
     }
@@ -101,20 +268,42 @@ const App = (() => {
   }
 
   function tabbar() {
-    const tabs = [['home', '🏠', 'Inicio'], ['plan', '📋', 'Rutina'], ['progress', '📈', 'Progreso'], ['library', '📚', 'Ejercicios'], ['profile', '👤', 'Perfil']];
-    return `<nav class="tabbar"><div class="in">${tabs.map(([k, i, n]) => `<button class="tab ${view === k ? 'on' : ''}" data-act="tab" data-v="${k}"><span class="ti">${i}</span>${n}</button>`).join('')}</div></nav>`;
+    const tabs = [
+      ['home', 'Inicio'],
+      ['plan', 'Rutina'],
+      ['wellness', 'Bienestar'],
+      ['progress', 'Progreso'],
+      ['profile', 'Perfil'],
+    ];
+    return `<nav class="tabbar" aria-label="Navegación principal"><div class="in">${tabs.map(([k, n]) =>
+      `<button class="tab ${view === k ? 'on' : ''}" data-act="tab" data-v="${k}" aria-current="${view === k ? 'page' : 'false'}"><span class="ti">${NAV_ICONS[k]}</span><span>${n}</span></button>`
+    ).join('')}</div></nav>`;
   }
 
-  function go(v) { view = v; window.scrollTo(0, 0); render(); try { history.replaceState(null, '', '#' + v); } catch (e) { /* noop */ } }
+  function go(v) {
+    if (v === 'library') {
+      view = 'plan';
+      ui.planSub = 'library';
+    } else {
+      view = v;
+    }
+    window.scrollTo(0, 0);
+    render();
+    try { history.replaceState(null, '', '#' + (v === 'library' ? 'library' : view)); } catch (e) { /* noop */ }
+  }
 
   function toast(msg) {
+    const old = document.querySelector('.toast');
+    if (old) old.remove();
     const t = document.createElement('div');
-    t.className = 'toast'; t.textContent = msg;
+    t.className = 'toast';
+    t.setAttribute('role', 'status');
+    t.textContent = msg;
     document.body.appendChild(t);
     setTimeout(() => t.remove(), 2600);
   }
 
-  /* ---------------- Confirmación (sustituye a confirm(), que algunos visores bloquean) ---------------- */
+  /* ---------------- Confirmación ---------------- */
   function ask(msg, ok = 'Aceptar', danger = false) {
     return new Promise(res => {
       const w = document.createElement('div');
@@ -144,6 +333,7 @@ const App = (() => {
   }
   function closeSheet(silent) {
     const w = document.querySelector('.sheet-wrap');
+    if (typeof Wellness !== 'undefined') Wellness.onSheetClose();
     if (!w) return;
     w.remove();
     ui.sheet = null;
@@ -151,20 +341,87 @@ const App = (() => {
   }
   function refreshSheet(html) {
     const sh = document.querySelector('.sheet');
-    if (sh) { const top = sh.scrollTop; sh.innerHTML = `<div class="grab"></div>${html}`; sh.scrollTop = top; Fig.activate(sh); }
+    if (sh) {
+      const top = sh.scrollTop;
+      sh.innerHTML = `<div class="grab"></div>${html}`;
+      sh.scrollTop = top;
+      Fig.activate(sh);
+    }
   }
 
-  /* ================= ONBOARDING ================= */
+  /* ================= ONBOARDING (6 pasos: 0..5) ================= */
   const OB_DEFAULT = () => ({
-    name: '', sex: '', age: 30, weight: 70, height: 170, bodyType: '', activity: 'light', sleep: 7, experience: 'none',
-    diet: 'balanced', stress: 'medium', tests: { pushups: '', pullups: '', squats: '', plank: '' },
-    goal: 'salud', interests: [], days: [0, 2, 4], minutes: 45, equipment: ['chair', 'door'], limits: [],
+    name: '',
+    sex: '',
+    age: 30,
+    weight: 70,
+    height: 170,
+    activity: 'light',
+    experience: 'none',
+    diet: 'balanced',
+    stress: 'medium',
+    tests: { pushups: '', pullups: null, squats: '', plank: '' },
+    goal: 'salud',
+    interests: [],
+    days: [0, 2, 4],
+    minutes: 45,
+    dayMinutes: {},
+    equipment: ['chair', 'door'],
+    limits: [],
+    dietPref: 'omnivora',
+    mealsPerDay: 4,
+    sleepTarget: 8,
+    wakeTime: '07:30',
   });
+
   function startOnboarding(step = 0) {
-    const p = S().profile;
-    ob = p ? JSON.parse(JSON.stringify(p)) : OB_DEFAULT();
+    const st = S();
+    const p = st.profile;
+    const w = st.wellness || {};
+    if (p) {
+      ob = {
+        ...OB_DEFAULT(),
+        ...JSON.parse(JSON.stringify(p)),
+        dayMinutes: { ...(p.dayMinutes || {}) },
+        dietPref: w.dietPref || 'omnivora',
+        mealsPerDay: +w.mealsPerDay || 4,
+        sleepTarget: +w.sleepTarget || 8,
+        wakeTime: w.wakeTime || '07:30',
+      };
+    } else {
+      ob = OB_DEFAULT();
+    }
     obStep = step;
   }
+
+  function obToProfile(draft) {
+    return {
+      name: String(draft.name || '').trim(),
+      sex: draft.sex || '',
+      age: +draft.age || 30,
+      weight: +draft.weight || 70,
+      height: +draft.height || 170,
+      activity: draft.activity || 'light',
+      sleep: +draft.sleepTarget || +draft.sleep || 8,
+      experience: draft.experience || 'none',
+      diet: draft.diet || 'balanced',
+      stress: draft.stress || 'medium',
+      tests: {
+        pushups: draft.tests?.pushups === '' || draft.tests?.pushups == null ? 0 : +draft.tests.pushups,
+        pullups: draft.tests?.pullups === '' || draft.tests?.pullups == null ? null : +draft.tests.pullups,
+        squats: draft.tests?.squats === '' || draft.tests?.squats == null ? 0 : +draft.tests.squats,
+        plank: draft.tests?.plank === '' || draft.tests?.plank == null ? 0 : +draft.tests.plank,
+      },
+      goal: draft.goal || 'salud',
+      interests: Array.isArray(draft.interests) ? draft.interests.slice() : [],
+      days: Array.isArray(draft.days) && draft.days.length ? draft.days.slice().sort((a, b) => a - b) : [0, 2, 4],
+      minutes: clampMin(draft.minutes || 45),
+      dayMinutes: { ...(draft.dayMinutes || {}) },
+      equipment: Array.isArray(draft.equipment) ? draft.equipment.slice() : [],
+      limits: Array.isArray(draft.limits) ? draft.limits.slice() : [],
+    };
+  }
+
   const opt = (k, v, ico, title, sub, multi) => {
     const on = multi ? (ob[k] || []).includes(v) : ob[k] === v;
     return `<button class="opt ${on ? 'on' : ''}" data-act="${multi ? 'ob-tog' : 'ob-set'}" data-k="${k}" data-v="${v}"><span class="ico">${ico}</span><span class="grow"><b>${title}</b>${sub ? `<span class="small muted">${sub}</span>` : ''}</span><span class="check">${on ? '✓' : ''}</span></button>`;
@@ -174,112 +431,232 @@ const App = (() => {
     const on = multi ? (ob[k] || []).includes(val) : ob[k] === val;
     return `<button class="chip ${num && multi ? 'day' : ''} ${on ? 'on' : ''}" data-act="${multi ? 'ob-tog' : 'ob-set'}" data-k="${k}" data-v="${v}"${num ? ' data-num="1"' : ''}>${label}</button>`;
   };
-  const num = (path, label, min, max, step = 1, suffix = '') => {
+  const num = (path, label, min, max, step = 1, placeholder = '') => {
     const v = path.split('.').reduce((o, k) => o?.[k], ob);
-    return `<label class="field"><span>${label}</span><input type="number" inputmode="decimal" min="${min}" max="${max}" step="${step}" data-bind="${path}" value="${v ?? ''}" placeholder="${suffix}"></label>`;
+    return `<label class="field"><span>${label}</span><input type="number" inputmode="decimal" min="${min}" max="${max}" step="${step}" data-bind="${path}" value="${v ?? ''}" placeholder="${placeholder}"></label>`;
   };
-  function bmiHtml() {
-    const b = Planner.bmi(ob);
+  function bmiHtml(obj = ob) {
+    const b = Planner.bmi(obj);
     return b ? `<span class="muted small">IMC</span><b>${b.toFixed(1)}</b><span class="small">${Planner.bmiLabel(b)}</span>` : '<span class="muted small">Introduce peso y altura</span>';
   }
 
+  const TEST_CHIPS = {
+    pushups: [
+      { label: '0', val: 0 },
+      { label: '1–5', val: 3 },
+      { label: '6–15', val: 10 },
+      { label: '16–30', val: 22 },
+      { label: '30+', val: 35 },
+    ],
+    pullups: [
+      { label: 'Sin barra', val: null },
+      { label: '0', val: 0 },
+      { label: '1–3', val: 2 },
+      { label: '4–8', val: 6 },
+      { label: '9+', val: 10 },
+    ],
+    squats: [
+      { label: '0–9', val: 6 },
+      { label: '10–20', val: 15 },
+      { label: '21–35', val: 28 },
+      { label: '36+', val: 45 },
+    ],
+    plank: [
+      { label: '15 s', val: 15 },
+      { label: '30 s', val: 30 },
+      { label: '60 s', val: 60 },
+      { label: '90 s+', val: 95 },
+    ],
+  };
+
+  function testChipActive(key, chipVal) {
+    const cur = ob.tests[key];
+    if (chipVal === null) return cur === null;
+    if (cur === '' || cur == null) return false;
+    return Number(cur) === chipVal;
+  }
+
+  function renderTestBlock(key, fig, title, unit, max) {
+    const cur = ob.tests[key];
+    const detailTxt = cur === null ? 'Sin barra' : cur === '' ? 'Sin ajustar' : `${cur} ${unit}`;
+    return `<div class="test-block">
+      <div class="test-head">
+        <div class="thumb">${Fig.svg(fig)}</div>
+        <div class="grow"><b>${title}</b><div class="tiny muted">${key === 'pullups' ? 'Si no tienes barra, elige «Sin barra»' : 'Elige la opción más cercana'}</div></div>
+      </div>
+      <div class="chips" style="margin-bottom:4px">
+        ${TEST_CHIPS[key].map(c => `<button class="chip ${testChipActive(key, c.val) ? 'on' : ''}" data-act="ob-test" data-k="${key}" data-v="${c.val === null ? 'null' : c.val}">${c.label}</button>`).join('')}
+      </div>
+      <details>
+        <summary id="sum-test-${key}">Ajustar número exacto (${detailTxt})</summary>
+        <label class="field" style="margin:6px 0 2px">
+          <input type="number" inputmode="numeric" min="0" max="${max}" step="${key === 'plank' ? 5 : 1}" data-bind="tests.${key}" value="${cur ?? ''}" placeholder="${key === 'pullups' ? 'Vacío = sin barra' : unit}">
+        </label>
+      </details>
+    </div>`;
+  }
+
+  const LIMITS_OPTS = [
+    ['wrists', '✋', 'Muñecas'],
+    ['shoulders', '🦴', 'Hombros'],
+    ['elbows', '💪', 'Codos'],
+    ['knees', '🦵', 'Rodillas'],
+    ['back', '🔙', 'Zona lumbar'],
+  ];
+
   const OB_STEPS = [
-    { id: 'welcome', render: () => `
-      <div style="padding-top:24px"><h1>Calistenia</h1><p class="muted">Tu entrenador de peso corporal. Responde unas preguntas (2 min) y diseñaremos una rutina adaptada a tu cuerpo, tu nivel, tus objetivos y el material que tienes.</p></div>
-      <div class="welcome-figs">${Fig.svg('pushup', { animate: true })}${Fig.svg('pullup', { animate: true })}${Fig.svg('squat', { animate: true })}</div>
-      <div class="card"><div class="stack small">
-        <div>🎯 Rutina personalizada según tus días disponibles</div>
-        <div>🧍 Figuras animadas con la técnica de cada ejercicio</div>
-        <div>📈 Registro de cada sesión y subida de nivel automática</div>
-        <div>⏱️ Modo entrenamiento con temporizador de descansos</div>
-        <div>🔒 Tus datos se quedan en tu móvil</div>
-      </div></div>` },
-    { id: 'basics', title: 'Datos básicos', valid: () => ob.age >= 12 && ob.age <= 95 && ob.weight >= 30 && ob.weight <= 250 && ob.height >= 120 && ob.height <= 230, render: () => `
-      <label class="field"><span>¿Cómo te llamas?</span><input type="text" data-bind="name" value="${esc(ob.name)}" placeholder="Tu nombre (opcional)" maxlength="30"></label>
-      <label class="field"><span>Sexo (para estimar el gasto energético)</span></label>
-      <div class="chips" style="margin:-8px 0 14px">${chip('sex', 'm', 'Hombre')}${chip('sex', 'f', 'Mujer')}${chip('sex', 'x', 'Prefiero no decirlo')}</div>
-      <div class="grid3">${num('age', 'Edad', 12, 95, 1, 'años')}${num('weight', 'Peso (kg)', 30, 250, 0.5, 'kg')}${num('height', 'Altura (cm)', 120, 230, 1, 'cm')}</div>
-      <div class="bmi" id="bmi">${bmiHtml()}</div>
-      <p class="tiny muted">El IMC es orientativo: no distingue músculo de grasa.</p>` },
-    { id: 'body', title: 'Tu fisionomía', render: () => `
-      <p class="muted">¿Con qué tipo de cuerpo te identificas más? Ayuda a ajustar volumen y recomendaciones.</p>
-      ${opt('bodyType', 'ecto', '🦒', 'Delgado / ectomorfo', 'Te cuesta ganar peso y músculo')}
-      ${opt('bodyType', 'meso', '🐆', 'Atlético / mesomorfo', 'Ganas músculo con relativa facilidad')}
-      ${opt('bodyType', 'endo', '🐻', 'Robusto / endomorfo', 'Tiendes a acumular grasa con facilidad')}
-      ${opt('bodyType', 'unsure', '🤷', 'No lo tengo claro', '')}` },
-    { id: 'habits', title: 'Hábitos', render: () => `
-      <label class="field"><span>Actividad diaria (sin contar el entrenamiento)</span></label>
-      ${opt('activity', 'sedentary', '🪑', 'Sedentaria', 'Trabajo sentado, menos de 5.000 pasos')}
-      ${opt('activity', 'light', '🚶', 'Ligera', '5.000-8.000 pasos, algo de movimiento')}
-      ${opt('activity', 'moderate', '🚴', 'Moderada', 'De pie gran parte del día o deporte 1-2 días')}
-      ${opt('activity', 'active', '🏃', 'Muy activa', 'Trabajo físico o deporte frecuente')}
-      <label class="field"><span>Experiencia entrenando fuerza</span></label>
-      <div class="chips" style="margin:-8px 0 14px">${chip('experience', 'none', 'Ninguna')}${chip('experience', 'some', 'Menos de 1 año')}${chip('experience', 'regular', '1-2 años')}${chip('experience', 'advanced', 'Más de 2 años')}</div>
-      <div class="grid2">${num('sleep', 'Horas de sueño', 3, 12, 0.5, 'h')}<div></div></div>
-      <label class="field"><span>Alimentación</span></label>
-      <div class="chips" style="margin:-8px 0 14px">${chip('diet', 'balanced', 'Bastante equilibrada')}${chip('diet', 'irregular', 'Irregular / mejorable')}</div>
-      <label class="field"><span>Nivel de estrés</span></label>
-      <div class="chips" style="margin:-8px 0 14px">${chip('stress', 'low', 'Bajo')}${chip('stress', 'medium', 'Medio')}${chip('stress', 'high', 'Alto')}</div>` },
-    { id: 'tests', title: 'Test de nivel', render: () => `
-      <p class="muted">Haz cada prueba con buena técnica (o estima si no puedes ahora). Si no puedes ninguna, pon 0.</p>
-      <div class="test-row"><div class="thumb">${Fig.svg('pushup')}</div>${num('tests.pushups', 'Flexiones seguidas (máximo)', 0, 150, 1, 'reps')}</div>
-      <div class="test-row"><div class="thumb">${Fig.svg('pullup')}</div><div>${num('tests.pullups', 'Dominadas seguidas (máximo)', 0, 50, 1, 'déjalo vacío si no tienes barra')}</div></div>
-      <div class="test-row"><div class="thumb">${Fig.svg('squat')}</div>${num('tests.squats', 'Sentadillas seguidas (máx. 60)', 0, 200, 1, 'reps')}</div>
-      <div class="test-row"><div class="thumb">${Fig.svg('plank')}</div>${num('tests.plank', 'Plancha frontal (segundos)', 0, 600, 5, 'seg')}</div>` },
-    { id: 'goals', title: 'Objetivos', render: () => `
-      <label class="field"><span>Objetivo principal</span></label>
-      ${Object.entries(Planner.GOALS).map(([k, g]) => opt('goal', k, g.icon, g.n, { salud: 'Moverte mejor y sentirte bien', fuerza: 'Más fuerza en menos repeticiones', hipertrofia: 'Más masa muscular', perder_grasa: 'Fuerza + circuitos metabólicos', resistencia: 'Más repeticiones, menos descanso', habilidades: 'Pino, L-sit, front lever...' }[k])).join('')}
-      <label class="field"><span>También me interesa</span></label>
-      <div class="chips">${chip('interests', 'habilidades', '🤸 Habilidades', true)}${chip('interests', 'movilidad', '🧘 Movilidad', true)}${chip('interests', 'cardio', '🔥 Cardio extra', true)}</div>` },
-    { id: 'days', title: 'Disponibilidad', valid: () => ob.days.length > 0, render: () => `
-      <label class="field"><span>¿Qué días quieres entrenar?</span></label>
-      <div class="chips" style="margin-bottom:6px">${Planner.DAYS_S.map((d, i) => chip('days', String(i), d, true, true)).join('')}</div>
-      <p class="small muted">${ob.days.length} día(s) por semana${ob.days.length >= 5 ? ' · Recomendado al empezar: 3-4' : ''}</p>
-      <label class="field"><span>Duración por sesión</span></label>
-      <div class="chips">${[20, 30, 45, 60, 90].map(m => chip('minutes', String(m), m + ' min', false, true)).join('')}</div>` },
-    { id: 'equipment', title: 'Material disponible', render: () => `
-      <p class="muted">Marca lo que tengas. Sin material también se puede entrenar todo el cuerpo: suelo y pared bastan para empezar.</p>
-      ${EQUIPMENT.map(e => opt('equipment', e.id, e.icon, e.name, '', true)).join('')}` },
-    { id: 'limits', title: 'Lesiones o molestias', render: () => `
-      <p class="muted">Adaptaremos los ejercicios para evitar los que suelen agravar estas zonas.</p>
-      ${opt('limits', 'wrists', '✋', 'Muñecas', '', true)}${opt('limits', 'shoulders', '🦴', 'Hombros', '', true)}${opt('limits', 'elbows', '💪', 'Codos', '', true)}
-      ${opt('limits', 'knees', '🦵', 'Rodillas', '', true)}${opt('limits', 'back', '🔙', 'Zona lumbar', '', true)}
-      <p class="tiny muted">Esta app no sustituye el consejo médico. Si tienes dolor persistente, consulta con un profesional sanitario.</p>` },
-    { id: 'summary', title: 'Tu plan', render: () => {
-      const L = Planner.assess(ob);
-      const pv = Planner.generate(ob);
-      return `<p class="muted">Este es tu punto de partida. Los niveles se ajustarán solos según tus resultados.</p>
-        <div class="card">${levelBars(L)}</div>
-        <div class="card"><h3>${esc(pv.split)}</h3>${pv.days.map(d => `<div class="row between small" style="padding:6px 0;border-bottom:1px solid var(--line)"><span><b>${Planner.DAYS[d.weekday]}</b> · ${esc(d.name)}</span><span class="muted">~${Planner.estimateMin(d)} min</span></div>`).join('')}</div>`;
-    } },
+    {
+      id: 'welcome',
+      render: () => `
+        <div style="padding-top:20px">
+          <h1>Calistenia</h1>
+          <p class="muted">Entrena con tu peso corporal sin complicarte. Responde 5 pasos rápidos y tendrás tu rutina, comidas y sueño listos en este móvil.</p>
+        </div>
+        <div class="welcome-figs">${Fig.svg('pushup', { animate: true })}${Fig.svg('pullup', { animate: true })}${Fig.svg('squat', { animate: true })}</div>
+        <div class="card"><div class="stack small">
+          <div><b>⏱️ Rutina adaptada a tu tiempo:</b> de 10 a 90 min, ajustable cada día sin perder tu progreso.</div>
+          <div><b>🍽️ Comida y sueño sencillo:</b> ideas rápidas en 5–15 min, agua y horarios de descanso sin contar calorías.</div>
+          <div><b>📈 Progreso automático:</b> sube de variante cuando dominas el rango objetivo.</div>
+          <div><b>🔒 Todo local:</b> tus datos se guardan únicamente en tu dispositivo.</div>
+        </div></div>`,
+    },
+    {
+      id: 'basics',
+      title: 'Datos básicos',
+      valid: () => ob.age >= 12 && ob.age <= 95 && ob.weight >= 30 && ob.weight <= 250 && ob.height >= 120 && ob.height <= 230,
+      render: () => `
+        <label class="field"><span>¿Cómo te llamas?</span><input type="text" data-bind="name" value="${esc(ob.name)}" placeholder="Tu nombre (opcional)" maxlength="30"></label>
+        <div class="small muted" style="font-weight:650;margin-bottom:6px">Sexo (para estimar gasto energético)</div>
+        <div class="chips" style="margin-bottom:14px">${chip('sex', 'm', 'Hombre')}${chip('sex', 'f', 'Mujer')}${chip('sex', 'x', 'Prefiero no decirlo')}</div>
+        <div class="grid3">${num('age', 'Edad', 12, 95, 1, 'años')}${num('weight', 'Peso (kg)', 30, 250, 0.5, 'kg')}${num('height', 'Altura (cm)', 120, 230, 1, 'cm')}</div>
+        <div class="bmi" id="bmi">${bmiHtml()}</div>
+        <p class="tiny muted">El IMC es orientativo: no distingue músculo de grasa.</p>`,
+    },
+    {
+      id: 'level',
+      title: 'Tu nivel',
+      render: () => `
+        <div class="small muted" style="font-weight:650;margin-bottom:6px">Actividad diaria (sin contar entreno)</div>
+        ${opt('activity', 'sedentary', '🪑', 'Sedentaria', 'Trabajo sentado, < 5.000 pasos')}
+        ${opt('activity', 'light', '🚶', 'Ligera', '5.000–8.000 pasos, algo de movimiento')}
+        ${opt('activity', 'moderate', '🚴', 'Moderada', 'De pie gran parte del día o deporte 1–2 días')}
+        ${opt('activity', 'active', '🏃', 'Muy activa', 'Trabajo físico o deporte frecuente')}
+        <div class="small muted" style="font-weight:650;margin:14px 0 6px">Experiencia entrenando fuerza</div>
+        <div class="chips" style="margin-bottom:18px">${chip('experience', 'none', 'Ninguna')}${chip('experience', 'some', '< 1 año')}${chip('experience', 'regular', '1–2 años')}${chip('experience', 'advanced', '+2 años')}</div>
+        <h3 style="margin-bottom:4px">Test rápido de nivel</h3>
+        <p class="small muted" style="margin-bottom:14px">Estima lo máximo que haces con buena técnica. Los niveles se ajustan solos al entrenar.</p>
+        ${renderTestBlock('pushups', 'pushup', 'Flexiones seguidas', 'reps', 150)}
+        ${renderTestBlock('pullups', 'pullup', 'Dominadas seguidas', 'reps', 50)}
+        ${renderTestBlock('squats', 'squat', 'Sentadillas seguidas', 'reps', 200)}
+        ${renderTestBlock('plank', 'plank', 'Plancha frontal', 's', 600)}`,
+    },
+    {
+      id: 'schedule',
+      title: 'Objetivo y horario',
+      valid: () => Array.isArray(ob.days) && ob.days.length > 0,
+      render: () => {
+        const splitName = Planner.SPLIT_NAMES[ob.days.length] || 'Elige al menos 1 día';
+        return `
+          <div class="small muted" style="font-weight:650;margin-bottom:6px">Objetivo principal</div>
+          ${Object.entries(Planner.GOALS).map(([k, g]) => opt('goal', k, g.icon, g.n, {
+            salud: 'Moverte mejor y sentirte bien',
+            fuerza: 'Más fuerza en menos repeticiones',
+            hipertrofia: 'Más masa muscular',
+            perder_grasa: 'Fuerza + circuitos metabólicos',
+            resistencia: 'Más repeticiones, menos descanso',
+            habilidades: 'Pino, L-sit, front lever...',
+          }[k])).join('')}
+          <div class="small muted" style="font-weight:650;margin:12px 0 6px">También me interesa</div>
+          <div class="chips" style="margin-bottom:18px">${chip('interests', 'habilidades', 'Habilidades', true)}${chip('interests', 'movilidad', 'Movilidad', true)}${chip('interests', 'cardio', 'Cardio extra', true)}</div>
+          <div class="small muted" style="font-weight:650;margin-bottom:6px">¿Qué días puedes entrenar?</div>
+          <div class="chips days-row" style="margin-bottom:8px">${Planner.DAYS_S.map((d, i) => chip('days', String(i), d, true, true)).join('')}</div>
+          <div class="row between" style="margin:14px 0 6px">
+            <span class="small muted" style="font-weight:650">Duración por sesión</span>
+            <b id="ob-min-val">${ob.minutes} min</b>
+          </div>
+          <div class="chips" style="margin-bottom:8px" id="ob-min-chips">${[15, 20, 30, 45, 60].map(m => chip('minutes', String(m), m + "'", false, true)).join('')}</div>
+          <div class="range-wrap"><input type="range" min="10" max="90" step="5" value="${ob.minutes}" data-act="ob-min-range" aria-label="Duración por sesión en minutos"></div>
+          <div class="card tight" style="background:var(--bg2);margin-top:10px" id="ob-split-preview">
+            <div class="small"><b>${esc(splitName)}</b></div>
+            <div class="tiny muted">${ob.days.length} día(s)/semana · ~${ob.minutes} min/sesión${ob.days.length >= 5 ? ' · Al empezar se recomiendan 3–4 días' : ''}</div>
+          </div>`;
+      },
+    },
+    {
+      id: 'lifestyle',
+      title: 'Estilo de vida',
+      render: () => `
+        <div class="small muted" style="font-weight:650;margin-bottom:6px">Preferencia alimentaria</div>
+        <div class="chips" style="margin-bottom:14px">${Object.entries(Wellness.DIETS).map(([k, d]) => chip('dietPref', k, `${d.icon} ${d.label}`)).join('')}</div>
+        <div class="small muted" style="font-weight:650;margin-bottom:6px">Comidas al día</div>
+        <div class="chips" style="margin-bottom:14px">${[3, 4, 5].map(n => chip('mealsPerDay', String(n), `${n} comidas`, false, true)).join('')}</div>
+        <div class="small muted" style="font-weight:650;margin-bottom:6px">Objetivo de sueño</div>
+        <div class="chips" style="margin-bottom:14px">${[7, 7.5, 8, 8.5, 9].map(h => chip('sleepTarget', String(h), `${h} h`, false, true)).join('')}</div>
+        <label class="field"><span>Hora habitual de despertar</span><input type="time" data-bind="wakeTime" value="${esc(ob.wakeTime || '07:30')}"></label>
+        <div class="small muted" style="font-weight:650;margin:14px 0 6px">Material disponible</div>
+        <div class="chips" style="margin-bottom:14px">${EQUIPMENT.map(e => chip('equipment', e.id, `${e.icon} ${e.name.split(' (')[0]}`, true)).join('')}</div>
+        <div class="small muted" style="font-weight:650;margin-bottom:6px">Lesiones o molestias (opcional)</div>
+        <div class="chips" style="margin-bottom:8px">${LIMITS_OPTS.map(([id, ico, label]) => chip('limits', id, `${ico} ${label}`, true)).join('')}</div>
+        <p class="tiny muted" style="margin-top:10px">Si tienes dolor persistente, consulta con un profesional sanitario.</p>`,
+    },
+    {
+      id: 'summary',
+      title: 'Tu plan',
+      render: () => {
+        const first = !S().profile;
+        const p = obToProfile(ob);
+        const pv = Planner.generate(p, first ? null : S().plan);
+        const guide = Wellness.portionGuide(p, true);
+        const sched = Wellness.calcSleepSchedule(ob.wakeTime, ob.sleepTarget);
+        const diet = Wellness.DIETS[ob.dietPref] || Wellness.DIETS.omnivora;
+        return `
+          <p class="muted small">Este es tu punto de partida. Podrás cambiar días, tiempos y hábitos cuando quieras sin perder tu progreso.</p>
+          <div class="card"><h3>Nivel inicial</h3>${levelBars(pv.levels)}</div>
+          <div class="card">
+            <h3>${esc(pv.split)}</h3>
+            ${pv.days.map(d => `<div class="row between small" style="padding:7px 0;border-bottom:1px solid var(--line)"><span><b>${Planner.DAYS[d.weekday]}</b> · ${esc(d.name)}</span><span class="muted">~${Planner.estimateMin(d)} min</span></div>`).join('')}
+          </div>
+          <div class="card">
+            <h3>Comida, agua y sueño</h3>
+            <div class="small stack">
+              <div><b>Alimentación:</b> ${diet.icon} ${esc(diet.label)} · ${ob.mealsPerDay} comidas/día</div>
+              <div><b>Hidratación:</b> ${guide.waterGlasses} vasos/día (~${guide.waterL.toFixed(1)} L)</div>
+              <div><b>Descanso:</b> meta ${ob.sleepTarget} h · acostarse sobre las <b>${esc(sched.bed)}</b></div>
+            </div>
+          </div>`;
+      },
+    },
   ];
 
   function renderOnboarding() {
-    const st = OB_STEPS[obStep];
+    const step = OB_STEPS[obStep];
     const total = OB_STEPS.length - 1;
     const editing = !!S().profile;
-    const canNext = !st.valid || st.valid();
+    const canNext = !step.valid || step.valid();
     return `
-      ${obStep > 0 ? `<div class="top"><button class="icon-btn" data-act="ob-back" aria-label="Atrás">←</button><div class="grow"><div class="small muted">Paso ${obStep} de ${total}</div><h2 style="margin:0">${st.title}</h2></div>${editing ? '<button class="icon-btn" data-act="ob-cancel" aria-label="Cancelar">✕</button>' : ''}</div><div class="ob-progress"><div style="width:${obStep / total * 100}%"></div></div>` : ''}
-      ${st.render()}
-      <div class="ob-nav">${obStep === 0 ? '<button class="btn primary lg" data-act="ob-next">Empezar</button>' : obStep === total ? `<button class="btn primary lg" data-act="ob-finish">${editing ? 'Guardar y regenerar rutina' : 'Crear mi rutina'}</button>` : `<button class="btn primary lg" data-act="ob-next" ${canNext ? '' : 'disabled'}>Siguiente</button>`}</div>`;
+      ${obStep > 0 ? `<div class="top"><button class="icon-btn" data-act="ob-back" aria-label="Atrás">←</button><div class="grow"><div class="small muted">Paso ${obStep} de ${total}</div><h2 style="margin:0">${step.title}</h2></div>${editing ? '<button class="icon-btn" data-act="ob-cancel" aria-label="Cancelar">✕</button>' : ''}</div><div class="ob-progress"><div style="width:${obStep / total * 100}%"></div></div>` : ''}
+      ${step.render()}
+      <div class="ob-nav">${obStep === 0 ? '<button class="btn primary lg" data-act="ob-next">Empezar</button>' : obStep === total ? `<button class="btn primary lg" data-act="ob-finish">${editing ? 'Guardar cambios' : 'Crear mi rutina'}</button>` : `<button class="btn primary lg" data-act="ob-next" ${canNext ? '' : 'disabled'}>Siguiente</button>`}</div>`;
   }
 
   function finishOnboarding() {
     const st = S();
-    const p = ob;
-    for (const k of ['age', 'weight', 'height', 'sleep']) p[k] = +p[k] || 0;
-    for (const k of ['pushups', 'squats', 'plank']) p.tests[k] = +p.tests[k] || 0;
-    p.tests.pullups = p.tests.pullups === '' || p.tests.pullups == null ? null : +p.tests.pullups;
     const first = !st.profile;
+    const p = obToProfile(ob);
     st.profile = p;
-    st.plan = Planner.generate(p);
+    st.wellness.dietPref = Wellness.DIETS[ob.dietPref] ? ob.dietPref : 'omnivora';
+    st.wellness.mealsPerDay = [3, 4, 5].includes(+ob.mealsPerDay) ? +ob.mealsPerDay : 4;
+    st.wellness.sleepTarget = Math.min(10, Math.max(6, Math.round((+ob.sleepTarget || 8) * 2) / 2));
+    st.wellness.wakeTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(ob.wakeTime) ? ob.wakeTime : '07:30';
+    st.plan = Planner.generate(p, first ? null : st.plan);
+    st.todayAdapt = null;
     if (first && p.weight) st.body.push({ date: Date.now(), kg: p.weight });
     Store.save();
     ob = null;
     view = first ? 'home' : 'plan';
+    window.scrollTo(0, 0);
     render();
-    toast(first ? '¡Rutina creada!' : 'Rutina actualizada');
+    toast(first ? '¡Rutina creada!' : 'Cambios guardados');
   }
 
   /* ================= INICIO ================= */
@@ -287,12 +664,23 @@ const App = (() => {
     const st = S();
     const ws = U.weekStart(Date.now());
     const today = U.todayIdx();
-    const planned = new Set((st.plan?.days || []).map(d => d.weekday));
-    return `<div class="week">${Planner.DAYS_S.map((d, i) => {
-      const t0 = ws + i * 864e5;
-      const done = st.sessions.some(s => s.date >= t0 && s.date < t0 + 864e5);
-      return `<div><div class="d">${d}</div><div class="dot ${done ? 'done' : planned.has(i) ? 'plan' : ''} ${i === today ? 'today' : ''}">${done ? '✓' : new Date(t0).getDate()}</div></div>`;
-    }).join('')}</div>`;
+    const byDay = new Map((st.plan?.days || []).map(d => [d.weekday, d]));
+    return `
+      <div class="row between" style="margin-bottom:8px;padding:0 2px">
+        <h3 style="margin:0">Esta semana</h3>
+        <button class="link" data-act="open-schedule">Editar horario</button>
+      </div>
+      <div class="week">${Planner.DAYS_S.map((d, i) => {
+        const t0 = ws + i * 864e5;
+        const done = st.sessions.some(s => s.date >= t0 && s.date < t0 + 864e5);
+        const pd = byDay.get(i);
+        const mins = pd ? (pd.targetMinutes || Planner.getDayTargetMin(st.profile, i)) : null;
+        return `<button class="week-day" data-act="open-schedule" aria-label="${Planner.DAYS[i]}${pd ? `, ${mins} minutos` : ', descanso'}">
+          <span class="d">${d}</span>
+          <span class="dot ${done ? 'done' : pd ? 'plan' : ''} ${i === today ? 'today' : ''}">${done ? '✓' : new Date(t0).getDate()}</span>
+          <span class="wmin">${pd ? `${mins}'` : '–'}</span>
+        </button>`;
+      }).join('')}</div>`;
   }
 
   function stats() {
@@ -305,7 +693,13 @@ const App = (() => {
     while (has(w)) { streak++; w -= 7 * 864e5; }
     let reps = 0;
     for (const s of ss) for (const e of s.entries) for (const x of e.sets) if (x.done && x.reps) reps += x.reps;
-    return { total: ss.length, week: ss.filter(s => s.date >= weekAgo).length, streak, reps, minutes: Math.round(ss.reduce((a, s) => a + (s.duration || 0), 0) / 60) };
+    return {
+      total: ss.length,
+      week: ss.filter(s => s.date >= weekAgo).length,
+      streak,
+      reps,
+      minutes: Math.round(ss.reduce((a, s) => a + (s.duration || 0), 0) / 60),
+    };
   }
 
   function viewHome() {
@@ -316,36 +710,74 @@ const App = (() => {
     const hello = h < 13 ? 'Buenos días' : h < 21 ? 'Buenas tardes' : 'Buenas noches';
     const di = plan.days.findIndex(d => d.weekday === today);
     const doneToday = st.sessions.find(s => U.dayStart(s.date) === U.dayStart(Date.now()));
+    const quickMins = [15, 20, 30, 45, 60];
     let hero = '';
+
     if (st.active) {
-      const d = plan.days[st.active.dayIndex];
-      hero = `<div class="card hero"><div class="phase">Entrenamiento en curso</div><h2>${esc(d?.name || '')}</h2><p class="muted small">Tienes una sesión a medias.</p><div class="row"><button class="btn primary grow" data-act="resume">Continuar</button><button class="btn ghost" data-act="discard-active">Descartar</button></div></div>`;
+      const activeName = st.active.day?.name || plan.days[st.active.dayIndex]?.name || 'Sesión';
+      hero = `<div class="card hero"><div class="phase">Entrenamiento en curso</div><h2>${esc(activeName)}</h2><p class="muted small">Tienes una sesión a medias.</p><div class="row"><button class="btn primary grow" data-act="resume">Continuar</button><button class="btn ghost" data-act="discard-active">Descartar</button></div></div>`;
     } else if (doneToday) {
-      hero = `<div class="card hero"><div class="phase">Hoy</div><h2>✓ Sesión completada</h2><p class="muted">${esc(doneToday.dayName)} · ${U.fmt(doneToday.duration)} · ${doneToday.entries.reduce((a, e) => a + e.sets.filter(x => x.done).length, 0)} series</p><p class="small">Descansa, come bien y duerme. Mañana más.</p></div>`;
+      hero = `<div class="card hero"><div class="phase">Hoy</div><h2>✓ Sesión completada</h2><p class="muted">${esc(doneToday.dayName)} · ${U.fmt(doneToday.duration)} · ${doneToday.entries.reduce((a, e) => a + e.sets.filter(x => x.done).length, 0)} series</p><p class="small" style="margin:0">Descansa, hidrátate y come bien. Mañana más.</p></div>`;
     } else if (di >= 0) {
-      const d = plan.days[di];
-      hero = `<div class="card hero"><div class="phase">Hoy toca</div><h2>${esc(d.name)}</h2><p class="muted small">~${Planner.estimateMin(d)} min en total</p>
-        <div class="flow"><span>🔥 Calentamiento<br><b>${Planner.mobMin(d.warmup)} min</b></span><span>💪 ${d.items.length} ejercicios${d.finisher ? ' + finisher' : ''}<br><b>${Math.max(1, Planner.estimateMin(d) - Planner.mobMin(d.warmup) - Planner.mobMin(d.cooldown))} min</b></span><span>🧘 Estiramientos<br><b>${Planner.mobMin(d.cooldown)} min</b></span></div>
-        <div class="row wrap" style="gap:6px;margin-bottom:12px">${d.items.map(it => `<span class="badge">${esc(EX[it.exId].n)}</span>`).join('')}</div>
-        <button class="btn primary lg block" data-act="start" data-d="${di}">▶ Empezar entrenamiento</button></div>`;
+      const info = resolveDay(di);
+      const d = info.day;
+      const warmMin = Planner.mobMin(d.warmup);
+      const coolMin = Planner.mobMin(d.cooldown);
+      const mainMin = Math.max(1, info.estMin - warmMin - coolMin);
+      hero = `<div class="card hero">
+        <div class="row between" style="margin-bottom:4px">
+          <div class="phase" style="margin:0">${info.adapt ? 'Hoy · sesión adaptada' : 'Hoy toca'}</div>
+          ${info.adapt?.light ? '<span class="adapted-badge">Suave</span>' : ''}
+        </div>
+        <h2>${esc(d.name)}</h2>
+        <p class="muted small">~${info.estMin} min reales${info.adapt ? ` · habitual ${info.baseTarget} min` : ''}</p>
+        <div class="flow">
+          <span>Calentamiento<br><b>${warmMin} min</b></span>
+          <span>${d.items.length} ejerc.${d.finisher ? ' + fin.' : ''}<br><b>${mainMin} min</b></span>
+          <span>Estiramientos<br><b>${coolMin} min</b></span>
+        </div>
+        <div class="tiny muted" style="font-weight:650;margin-bottom:5px">Tiempo disponible hoy</div>
+        <div class="time-pills" role="group" aria-label="Duración para hoy">
+          ${quickMins.map(m => `<button class="time-pill ${info.activeTarget === m ? 'on' : ''}" data-act="today-min" data-d="${di}" data-m="${m}" aria-pressed="${info.activeTarget === m}">${m}'</button>`).join('')}
+          <button class="time-pill ${!quickMins.includes(info.activeTarget) || info.adapt?.light ? 'on' : ''}" data-act="today-time-sheet" data-d="${di}" aria-label="Ajustar tiempo exacto y modo suave">${ICO.gear}</button>
+        </div>
+        <div class="row wrap" style="gap:6px;margin-bottom:14px">${d.items.map(it => `<span class="badge">${esc(EX[it.exId]?.n || it.exId)}</span>`).join('')}</div>
+        <button class="btn primary lg block" data-act="start-today" data-d="${di}">▶ Empezar entrenamiento</button>
+        <div class="center" style="margin-top:6px"><button class="link" data-act="move-day" data-d="${di}">Mover a otro día</button></div>
+      </div>`;
     } else {
       const next = plan.days.slice().sort((a, b) => ((a.weekday - today + 7) % 7) - ((b.weekday - today + 7) % 7))[0];
-      hero = `<div class="card hero"><div class="phase">Hoy</div><h2>Día de descanso 😌</h2><p class="muted small">Próxima sesión: <b>${Planner.DAYS[next.weekday]}</b> · ${esc(next.name)}</p><p class="small">Caminar, estirar o movilidad suave ayudan a recuperar.</p><button class="btn ghost block" data-act="pick-day">Entrenar igualmente</button></div>`;
+      hero = `<div class="card hero">
+        <div class="phase">Hoy</div>
+        <h2>Día de descanso</h2>
+        <p class="muted small">Próxima sesión: <b>${Planner.DAYS[next.weekday]}</b> · ${esc(next.name)} (~${Planner.estimateMin(next)} min)</p>
+        <p class="small">Caminar, estirar o hacer movilidad suave te ayuda a recuperar mejor.</p>
+        <div class="row" style="margin-top:10px">
+          <button class="btn primary grow" data-act="pick-day">Entrenar hoy</button>
+          <button class="btn ghost grow" data-act="open-schedule">Cambiar mis días</button>
+        </div>
+      </div>`;
     }
+
     const s = stats();
-    const recos = Planner.recommendations(p, plan, st.sessions);
+    const recos = Planner.recommendations(p, plan, st.sessions, st.wellness);
     const lastChanges = (st.sessions[st.sessions.length - 1]?.changes || []).filter(c => !c.applied);
+    const showInstall = !st.settings.hideInstall && !((window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone);
+
     return `
       <div class="top"><div><div class="small muted">${new Date().toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' })}</div><h1>${hello}${p.name ? ', ' + esc(p.name) : ''}</h1></div></div>
       ${hero}
+      ${Wellness.renderRecoveryBanner(di >= 0, !!doneToday)}
       <div class="card tight">${weekStrip()}</div>
-      ${!S().settings.hideInstall && !((window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone) ? '<div class="card tight row"><span style="font-size:24px">📲</span><div class="grow small"><b>Instálala en tu móvil</b><div class="muted">Icono propio y uso sin conexión.</div></div><button class="btn sm primary" data-act="go-install">Cómo</button><button class="icon-btn" data-act="hide-install" aria-label="Ocultar">✕</button></div>' : ''}
+      ${Wellness.renderHomeCard()}
+      ${showInstall ? '<div class="card tight row"><div class="grow small"><b>Instálala en tu móvil</b><div class="muted">Icono propio y uso sin conexión.</div></div><button class="btn sm primary" data-act="go-install">Cómo</button><button class="icon-btn" data-act="hide-install" aria-label="Ocultar aviso">✕</button></div>' : ''}
       <div class="stats"><div class="stat"><b>${s.week}/${plan.days.length}</b><span>Esta semana</span></div><div class="stat"><b>${s.streak}</b><span>Semanas seguidas</span></div><div class="stat"><b>${s.total}</b><span>Sesiones</span></div></div>
       ${lastChanges.length ? `<div class="card"><h3>Progresión sugerida</h3>${lastChanges.map(changeHtml).join('')}<button class="btn primary block sm" data-act="apply-changes">Aplicar cambios</button></div>` : ''}
       <div class="section-title row between"><span>Recomendaciones para ti</span><button class="link small" data-act="all-recos">Ver todas</button></div>
       <div class="card tight">${recos.slice(0, 4).map(recoHtml).join('')}</div>`;
   }
-  const recoHtml = r => `<div class="reco"><div class="ico">${r.icon}</div><div><b>${esc(r.title)}</b><p>${esc(r.text)}</p></div></div>`;
+
+  const recoHtml = r => `<div class="reco"><div class="ico">${r.icon}</div><div class="grow"><b>${esc(r.title)}</b><p>${esc(r.text)}</p></div></div>`;
   function changeHtml(c) {
     const ico = c.kind === 'up' ? '⬆️' : '⬇️';
     const to = c.to ? ` → <b>${esc(EX[c.to].n)}</b>` : '';
@@ -354,23 +786,38 @@ const App = (() => {
 
   function allRecos() {
     const st = S();
-    const recos = Planner.recommendations(st.profile, st.plan, st.sessions);
+    const recos = Planner.recommendations(st.profile, st.plan, st.sessions, st.wellness);
     const cats = [...new Set(recos.map(r => r.cat))];
-    openSheet(`<div class="sheet-head"><h2>Recomendaciones</h2><button class="icon-btn" data-act="close">✕</button></div>
+    openSheet(`<div class="sheet-head"><h2>Recomendaciones</h2><button class="icon-btn" data-act="close" aria-label="Cerrar">✕</button></div>
       ${cats.map(c => `<div class="section-title">${c}</div><div class="card tight">${recos.filter(r => r.cat === c).map(recoHtml).join('')}</div>`).join('')}
       <p class="tiny muted">Recomendaciones generales basadas en tu perfil. No sustituyen el consejo de un médico, fisioterapeuta o dietista-nutricionista.</p>`);
   }
 
-  function pickDay() {
-    const plan = S().plan;
-    openSheet(`<div class="sheet-head"><h2>¿Qué sesión quieres hacer?</h2><button class="icon-btn" data-act="close">✕</button></div>
-      <div class="list">${plan.days.map((d, i) => `<button class="li" data-act="start" data-d="${i}"><div class="grow"><b>${esc(d.name)}</b><div class="meta">${Planner.DAYS[d.weekday]} · ${d.items.length} ejercicios · ~${Planner.estimateMin(d)} min</div></div><span class="chev">▶</span></button>`).join('')}</div>`);
+  function renderPickDayHtml() {
+    const st = S();
+    const plan = st.plan;
+    const opts = [null, 15, 20, 30, 45, 60];
+    return `<div class="sheet-head"><h2>¿Qué sesión haces hoy?</h2><button class="icon-btn" data-act="close" aria-label="Cerrar">✕</button></div>
+      <div class="small muted" style="font-weight:650;margin-bottom:6px">Duración para hoy</div>
+      <div class="chips" style="margin-bottom:14px">${opts.map(m => `<button class="chip ${pickDur === m ? 'on' : ''}" data-act="pick-dur" data-m="${m ?? ''}">${m == null ? 'Normal' : m + ' min'}</button>`).join('')}</div>
+      <div class="list">${plan.days.map((d, i) => {
+        const target = pickDur != null ? pickDur : (d.targetMinutes || Planner.getDayTargetMin(st.profile, d.weekday));
+        const est = pickDur != null
+          ? Planner.estimateMin(Planner.adaptDayForToday(d, pickDur, st.profile, plan.levels))
+          : Planner.estimateMin(d);
+        return `<button class="li" data-act="start-picked" data-d="${i}"><div class="grow"><b>${esc(d.name)}</b><div class="meta">${Planner.DAYS[d.weekday]} · ${d.items.length} ejercicios · ~${est} min${pickDur != null ? ` (ajustado a ${target}')` : ''}</div></div><span class="chev">▶</span></button>`;
+      }).join('')}</div>`;
   }
 
-  /* ================= RUTINA ================= */
+  function pickDay() {
+    pickDur = null;
+    openSheet(renderPickDayHtml(), 'pick-day');
+  }
+
+  /* ================= RUTINA Y BIBLIOTECA ================= */
   function levelBars(L) {
     const fams = ['push_h', 'push_v', 'dips', 'pull_v', 'pull_h', 'squat', 'hinge', 'core_a'];
-    return fams.map(f => `<div class="lvlbar"><span>${FAMILIES[f].name}</span><div class="bar"><div style="width:${L[f] * 10}%;background:${FAMILIES[f].color}"></div></div><b>${L[f]}</b></div>`).join('') + '<p class="tiny muted" style="margin:8px 0 0">Nivel 1-3 principiante · 4-6 intermedio · 7-10 avanzado</p>';
+    return fams.map(f => `<div class="lvlbar"><span>${FAMILIES[f].name}</span><div class="bar"><div style="width:${L[f] * 10}%;background:${FAMILIES[f].color}"></div></div><b>${L[f]}</b></div>`).join('') + '<p class="tiny muted" style="margin:8px 0 0">Nivel 1–3 principiante · 4–6 intermedio · 7–10 avanzado</p>';
   }
 
   function itemRow(it, di, ii) {
@@ -381,33 +828,119 @@ const App = (() => {
       <span class="chev">›</span></button>`;
   }
 
+  function filteredLibrary() {
+    const p = S().profile;
+    const q = normText(ui.libQuery.trim());
+    let list = EXERCISES.slice();
+    if (ui.libFam !== 'all') list = list.filter(e => e.fam === ui.libFam);
+    if (ui.libLvl !== 'all') list = list.filter(e => LEVEL_NAMES(e.lvl) === ui.libLvl);
+    if (ui.libMine) list = list.filter(e => Planner.hasEq(e, p.equipment));
+    if (q) {
+      list = list.filter(e => {
+        const hay = normText(`${e.n} ${e.musc || ''} ${e.desc || ''} ${FAMILIES[e.fam]?.name || ''}`);
+        return hay.includes(q);
+      });
+    }
+    const famOrder = Object.keys(FAMILIES);
+    list.sort((a, b) => (a.fam === b.fam ? a.lvl - b.lvl : famOrder.indexOf(a.fam) - famOrder.indexOf(b.fam)));
+    return list;
+  }
+
+  function renderLibraryRows(list) {
+    if (!list.length) {
+      return '<div class="li" style="flex-direction:column;align-items:flex-start;cursor:default"><span class="muted small">No hay ejercicios con estos filtros.</span><button class="btn sm ghost" data-act="lib-reset">Limpiar filtros</button></div>';
+    }
+    return list.map(e => `<button class="li" data-act="ex" data-id="${e.id}"><div class="thumb">${Fig.svg(e.id)}</div><div class="grow"><b>${esc(e.n)}</b><div class="meta">${FAMILIES[e.fam].name}</div><span class="badge ${U.lvlCls(e.lvl)}">Nv ${e.lvl}</span></div><span class="chev">›</span></button>`).join('');
+  }
+
+  function updateLibraryDom() {
+    const list = filteredLibrary();
+    const cnt = $('#lib-count');
+    if (cnt) cnt.textContent = `Mostrando ${list.length} de ${EXERCISES.length} ejercicios`;
+    const box = $('#lib-list');
+    if (box) {
+      box.innerHTML = renderLibraryRows(list);
+      Fig.activate(box);
+    }
+    const clr = $('#lib-search-clear');
+    if (clr) clr.classList.toggle('hidden', !ui.libQuery);
+  }
+
   function viewPlan() {
     const st = S();
     const plan = st.plan;
-    const order = plan.days.map((d, i) => i);
+    const seg = `<div class="seg" role="tablist" aria-label="Secciones de rutina">
+      <button class="seg-btn ${ui.planSub === 'plan' ? 'on' : ''}" role="tab" aria-selected="${ui.planSub === 'plan'}" data-act="plan-sub" data-v="plan">Mi rutina</button>
+      <button class="seg-btn ${ui.planSub === 'library' ? 'on' : ''}" role="tab" aria-selected="${ui.planSub === 'library'}" data-act="plan-sub" data-v="library">Biblioteca (${EXERCISES.length})</button>
+    </div>`;
+
+    if (ui.planSub === 'library') {
+      const list = filteredLibrary();
+      const c = (k, v, l) => `<button class="chip ${ui[k] === v ? 'on' : ''}" data-act="lib" data-k="${k}" data-v="${v}">${l}</button>`;
+      return `
+        <div class="top"><div><div class="small muted">${EXERCISES.length} ejercicios · 20 de movilidad</div><h1>Rutina</h1></div></div>
+        ${seg}
+        <div class="search-box">
+          <span class="search-ico">${ICO.search}</span>
+          <input type="search" id="lib-search" placeholder="Buscar ejercicio o músculo..." value="${esc(ui.libQuery)}" autocomplete="off" aria-label="Buscar ejercicios">
+          <button class="search-clear ${ui.libQuery ? '' : 'hidden'}" id="lib-search-clear" data-act="lib-clear" aria-label="Limpiar búsqueda">${ICO.x}</button>
+        </div>
+        <div class="chips" style="margin-bottom:8px">${c('libFam', 'all', 'Todos')}${Object.entries(FAMILIES).map(([k, f]) => c('libFam', k, f.short)).join('')}</div>
+        <div class="chips" style="margin-bottom:8px">${c('libLvl', 'all', 'Todos los niveles')}${['Principiante', 'Intermedio', 'Avanzado'].map(l => c('libLvl', l, l)).join('')}</div>
+        <div class="row between" style="margin:6px 0 12px">
+          <button class="chip ${ui.libMine ? 'on' : ''}" data-act="lib-mine">Solo con mi material</button>
+          <span class="tiny muted" id="lib-count">Mostrando ${list.length} de ${EXERCISES.length} ejercicios</span>
+        </div>
+        <div class="list" id="lib-list">${renderLibraryRows(list)}</div>`;
+    }
+
+    const today = U.todayIdx();
+    const byDay = new Map(plan.days.map(d => [d.weekday, d]));
     return `
-      <div class="top"><div><div class="small muted">${plan.days.length} días/semana · ${st.profile.minutes} min</div><h1>Tu rutina</h1></div></div>
-      <div class="card"><h3>${esc(plan.split)}</h3><p class="small muted" style="margin:0">Objetivo: ${Planner.GOALS[st.profile.goal].n}. Toca un ejercicio para ver la técnica, su progresión o cambiar de variante.</p></div>
-      ${order.map(i => {
-        const d = plan.days[i];
-        const open = ui.openDay === i || (ui.openDay == null && d.weekday === U.todayIdx());
+      <div class="top"><div><div class="small muted">${plan.days.length} días/semana · ${esc(Planner.GOALS[st.profile.goal].n)}</div><h1>Rutina</h1></div></div>
+      ${seg}
+      <div class="card">
+        <div class="row between">
+          <div><h3 style="margin:0">${esc(plan.split)}</h3><div class="tiny muted">Horario y tiempos por día</div></div>
+        </div>
+        <div class="sched-strip">${Planner.DAYS_S.map((ltr, w) => {
+          const pd = byDay.get(w);
+          const mins = pd ? (pd.targetMinutes || Planner.getDayTargetMin(st.profile, w)) : null;
+          return `<div class="sched-day ${pd ? 'on' : ''} ${w === today ? 'today' : ''}"><b>${ltr}</b><span>${pd ? `${mins}'` : '–'}</span></div>`;
+        }).join('')}</div>
+        <button class="btn ghost block sm" data-act="open-schedule">${ICO.edit} Editar días y tiempos</button>
+      </div>
+      ${plan.days.map((d, i) => {
+        const open = ui.openDay === i || (ui.openDay == null && d.weekday === today);
+        const targetMin = d.targetMinutes || Planner.getDayTargetMin(st.profile, d.weekday);
+        const adapt = d.weekday === today ? getTodayAdapt(i) : null;
         return `<div class="card tight">
-          <button class="row between" style="width:100%;background:none;border:0;padding:4px;cursor:pointer;text-align:left" data-act="toggle-day" data-d="${i}">
-            <div><div class="small muted">${Planner.DAYS[d.weekday]}</div><h3 style="margin:0">${esc(d.name)}</h3><div class="small muted">${d.items.length} ejercicios · ~${Planner.estimateMin(d)} min</div></div><span class="muted">${open ? '▲' : '▼'}</span></button>
+          <button class="row between" style="width:100%;background:none;border:0;padding:4px;min-height:48px;cursor:pointer;text-align:left" data-act="toggle-day" data-d="${i}">
+            <div class="grow">
+              <div class="small muted">${Planner.DAYS[d.weekday]}${d.weekday === today ? ' · <span class="badge sleep">Hoy</span>' : ''}${adapt ? ` <span class="adapted-badge">Hoy ${adapt.minutes}'${adapt.light ? ' suave' : ''}</span>` : ''}</div>
+              <h3 style="margin:2px 0">${esc(d.name)}</h3>
+              <div class="small muted">${d.items.length} ejercicios · ~${Planner.estimateMin(d)} min</div>
+            </div>
+            <span class="muted" style="font-size:13px">${open ? '▲' : '▼'}</span>
+          </button>
           ${open ? `
+            <div class="day-actions">
+              <button class="btn ghost sm" data-act="day-time-sheet" data-d="${i}">${ICO.clock} Tiempo (${targetMin} min)</button>
+              <button class="btn ghost sm" data-act="move-day" data-d="${i}">${ICO.calendar} Mover día</button>
+            </div>
             <div class="block-title">1 · Calentamiento <span class="muted">~${Planner.mobMin(d.warmup)} min</span></div>
             <div class="list">${d.warmup.map(id => mobRow(id, 'calentamiento')).join('')}</div>
             <div class="block-title">2 · Entrenamiento</div>
             <div class="list">${d.items.map((it, ii) => itemRow(it, i, ii)).join('')}</div>
-            ${d.finisher ? `<div class="card tight" style="background:var(--bg2);margin:8px 0"><b>⚡ Finisher</b> <span class="small muted">${d.finisher.rounds} rondas · ${d.finisher.work}s trabajo / ${d.finisher.rest}s descanso</span><div class="small">${d.finisher.ids.map(id => EX[id].n).join(' → ')}</div></div>` : ''}
+            ${d.finisher ? `<div style="background:var(--bg2);border-radius:12px;padding:10px 12px;margin:10px 0 4px"><b>Finisher</b> <span class="small muted">${d.finisher.rounds} rondas · ${d.finisher.work}s trabajo / ${d.finisher.rest}s descanso</span><div class="small" style="margin-top:2px">${d.finisher.ids.map(id => EX[id]?.n || id).join(' → ')}</div></div>` : ''}
             <div class="block-title">3 · Estiramientos <span class="muted">~${Planner.mobMin(d.cooldown)} min</span></div>
             <div class="list">${d.cooldown.map(id => mobRow(id, 'estiramiento')).join('')}</div>
-            <button class="btn primary block" style="margin-top:10px" data-act="start" data-d="${i}">▶ Empezar esta sesión</button>` : ''}
+            <button class="btn primary block" style="margin-top:12px" data-act="start-today" data-d="${i}">▶ Empezar ${adapt ? `sesión adaptada (${adapt.minutes}')` : 'esta sesión'}</button>` : ''}
         </div>`;
       }).join('')}
       <div class="section-title">Tus niveles</div>
       <div class="card">${levelBars(plan.levels)}</div>
-      <div class="row"><button class="btn ghost grow" data-act="edit-profile" data-step="6">Cambiar días</button><button class="btn ghost grow" data-act="regen">Regenerar rutina</button></div>`;
+      <div class="row"><button class="btn ghost grow" data-act="open-schedule">Editar horario</button><button class="btn ghost grow" data-act="regen">Regenerar rutina</button></div>`;
   }
 
   /* -------- Ficha de ejercicio -------- */
@@ -420,9 +953,9 @@ const App = (() => {
     const hist = Planner.entriesFor(st.sessions, id);
     const best = hist.reduce((m, e) => Math.max(m, ...e.sets.filter(x => x.done).map(Planner.setVal)), 0);
     const eqNames = (ex.eq || []).map(r => r.split('|').map(x => EQUIPMENT.find(e => e.id === x)?.name.split(' (')[0]).join(' o ')).join(' + ') || 'Sin material';
-    const item = ctx ? st.plan.days[ctx.di].items[ctx.ii] : null;
+    const item = ctx ? st.plan.days[ctx.di]?.items[ctx.ii] : null;
     const html = `
-      <div class="sheet-head"><div><h2 style="margin-bottom:4px">${esc(ex.n)}</h2><span class="badge ${U.lvlCls(ex.lvl)}">Nivel ${ex.lvl} · ${LEVEL_NAMES(ex.lvl)}</span> <span class="badge">${FAMILIES[ex.fam].name}</span></div><button class="icon-btn" data-act="close">✕</button></div>
+      <div class="sheet-head"><div><h2 style="margin-bottom:4px">${esc(ex.n)}</h2><span class="badge ${U.lvlCls(ex.lvl)}">Nivel ${ex.lvl} · ${LEVEL_NAMES(ex.lvl)}</span> <span class="badge">${FAMILIES[ex.fam].name}</span></div><button class="icon-btn" data-act="close" aria-label="Cerrar">✕</button></div>
       <div class="fig-hero">${Fig.svg(id, { animate: true, marks: cueMarks(ex.cues) })}<div class="tiny muted center">Los números señalan los puntos clave de la lista</div></div>
       ${item && item.exId === id ? `<div class="card tight row between"><span><b>${item.sets} × ${U.targetText(item, ex)}</b></span><span class="muted small">Descanso ${item.rest}s</span></div>` : ''}
       <p>${esc(ex.desc)}</p>
@@ -436,10 +969,164 @@ const App = (() => {
         const ok = Planner.allowed(e, p);
         const why = !Planner.hasEq(e, p.equipment) ? 'Falta material' : !ok ? 'No recomendado por tus limitaciones' : '';
         return `<div class="li ${e.id === id ? 'cur' : ''} ${ok ? '' : 'locked'}" data-act="ex" data-id="${e.id}" ${ctx ? `data-d="${ctx.di}" data-i="${ctx.ii}" data-preview="1"` : ''}>
-          <div class="thumb">${Fig.svg(e.id)}</div><div class="grow"><b>${esc(e.n)}</b><div class="meta">Nivel ${e.lvl}${why ? ' · 🔒 ' + why : ''}</div></div>
-          ${ctx && ok && e.id !== item.exId ? `<button class="btn sm primary" data-act="swap" data-id="${e.id}" data-d="${ctx.di}" data-i="${ctx.ii}">Usar</button>` : e.id === item?.exId ? '<span class="badge acc">Actual</span>' : ''}</div>`;
+          <div class="thumb">${Fig.svg(e.id)}</div><div class="grow"><b>${esc(e.n)}</b><div class="meta">Nivel ${e.lvl}${why ? ' · ' + why : ''}</div></div>
+          ${ctx && item && ok && e.id !== item.exId ? `<button class="btn sm primary" data-act="swap" data-id="${e.id}" data-d="${ctx.di}" data-i="${ctx.ii}">Usar</button>` : e.id === item?.exId ? '<span class="badge acc">Actual</span>' : ''}</div>`;
       }).join('')}</div>`;
     if (ui.sheet === 'ex') refreshSheet(html); else openSheet(html, 'ex');
+  }
+
+  /* ================= EDITORES DE HORARIO, TIEMPO Y DÍAS ================= */
+  function schedulePreviewList(d) {
+    const st = S();
+    const days = d.days.slice().sort((a, b) => a - b);
+    const sameCount = days.length === st.plan.days.length;
+    const splitKeys = Planner.SPLITS[days.length] || [];
+    return days.map((w, idx) => {
+      const m = d.perDay ? clampMin(d.dayMinutes[w] || d.minutes) : d.minutes;
+      const name = sameCount
+        ? (st.plan.days[idx]?.name || Planner.DAY_TPL[splitKeys[idx]]?.n || 'Sesión')
+        : (Planner.DAY_TPL[splitKeys[idx]]?.n || 'Sesión');
+      return `<div class="row between small" style="padding:5px 0;border-bottom:1px solid var(--line)"><span><b>${Planner.DAYS[w]}</b> · ${esc(name)}</span><span class="muted">${m} min</span></div>`;
+    }).join('');
+  }
+
+  function renderScheduleSheetHtml() {
+    const d = schedDraft;
+    const days = d.days.slice().sort((a, b) => a - b);
+    const splitName = Planner.SPLIT_NAMES[days.length] || '';
+    const chips = [15, 20, 30, 45, 60, 75];
+    return `
+      <div class="sheet-head"><h2>Días y tiempos</h2><button class="icon-btn" data-act="close" aria-label="Cerrar">✕</button></div>
+      <div class="small muted" style="font-weight:650;margin-bottom:6px">Días disponibles</div>
+      <div class="chips days-row" style="margin-bottom:8px">
+        ${Planner.DAYS_S.map((ltr, i) => `<button class="chip day ${days.includes(i) ? 'on' : ''}" data-act="sched-day" data-w="${i}" aria-pressed="${days.includes(i)}">${ltr}</button>`).join('')}
+      </div>
+      <p class="tiny muted" style="margin:0 0 14px"><b>${esc(splitName)}</b> · Tus niveles actuales se conservan.</p>
+      <div class="row between" style="margin-bottom:6px">
+        <span class="small muted" style="font-weight:650">Duración base</span>
+        <b id="sched-min-val">${d.minutes} min</b>
+      </div>
+      <div class="chips" style="margin-bottom:6px" id="sched-min-chips">
+        ${chips.map(m => `<button class="chip ${d.minutes === m ? 'on' : ''}" data-act="sched-min" data-m="${m}">${m}'</button>`).join('')}
+      </div>
+      <div class="range-wrap"><input type="range" min="10" max="90" step="5" value="${d.minutes}" data-act="sched-range" aria-label="Duración base en minutos"></div>
+      <button class="toggle-row ${d.perDay ? 'on' : ''}" data-act="sched-perday" aria-pressed="${d.perDay}">
+        <span class="grow"><b>Tiempo distinto según el día</b><span class="tiny muted" style="display:block">Ideal si entre semana tienes menos tiempo</span></span>
+        <span class="switch" aria-hidden="true"></span>
+      </button>
+      ${d.perDay ? `<div style="background:var(--bg2);border-radius:12px;padding:6px 12px;margin-bottom:14px">
+        ${days.map(w => {
+          const val = clampMin(d.dayMinutes[w] || d.minutes);
+          return `<div class="day-step-row">
+            <b class="small">${Planner.DAYS[w]}</b>
+            <div class="day-step-ctrl">
+              <button class="icon-btn" data-act="sched-dstep" data-w="${w}" data-delta="-5" aria-label="Menos 5 minutos">−</button>
+              <b id="sched-dval-${w}">${val} min</b>
+              <button class="icon-btn" data-act="sched-dstep" data-w="${w}" data-delta="5" aria-label="Más 5 minutos">+</button>
+            </div>
+          </div>`;
+        }).join('')}
+      </div>` : ''}
+      <div class="small muted" style="font-weight:650;margin:8px 0 4px">Vista previa de tu semana</div>
+      <div id="sched-preview" style="background:var(--bg2);border-radius:12px;padding:6px 12px;margin-bottom:16px">${schedulePreviewList(d)}</div>
+      <button class="btn primary lg block" data-act="sched-save">Guardar cambios</button>`;
+  }
+
+  function openScheduleSheet() {
+    const p = S().profile;
+    const rawDM = { ...(p.dayMinutes || {}) };
+    schedDraft = {
+      days: [...(p.days || [0, 2, 4])].sort((a, b) => a - b),
+      minutes: clampMin(p.minutes || 45),
+      perDay: Object.keys(rawDM).length > 0,
+      dayMinutes: rawDM,
+    };
+    openSheet(renderScheduleSheetHtml(), 'schedule');
+  }
+
+  function dayTimePreviewText(di, mins, light) {
+    const st = S();
+    const baseDay = st.plan.days[di];
+    const adapted = Planner.adaptDayForToday(baseDay, mins, st.profile, st.plan.levels, { light: !!light });
+    return `~${Planner.estimateMin(adapted)} min reales · ${adapted.items.length} ejercicios${adapted.finisher ? ' + finisher' : ''}${light ? ' · sin finisher' : ''}`;
+  }
+
+  function renderTimeSheetHtml() {
+    const d = timeDraft;
+    const baseDay = S().plan.days[d.di];
+    const chips = [15, 20, 30, 45, 60, 75];
+    const isToday = d.scope === 'today';
+    return `
+      <div class="sheet-head"><div><h2 style="margin-bottom:2px">${isToday ? 'Tiempo disponible hoy' : `Duración · ${Planner.DAYS[baseDay.weekday]}`}</h2><div class="small muted">${esc(baseDay.name)}</div></div><button class="icon-btn" data-act="close" aria-label="Cerrar">✕</button></div>
+      <div class="row between" style="margin-bottom:6px">
+        <span class="small muted" style="font-weight:650">Minutos objetivo</span>
+        <b id="ts-min-val">${d.minutes} min</b>
+      </div>
+      <div class="chips" style="margin-bottom:8px" id="ts-min-chips">
+        ${chips.map(m => `<button class="chip ${d.minutes === m ? 'on' : ''}" data-act="ts-min" data-m="${m}">${m}'</button>`).join('')}
+      </div>
+      <div class="range-wrap"><input type="range" min="10" max="90" step="5" value="${d.minutes}" data-act="ts-range" aria-label="Minutos objetivo"></div>
+      ${isToday ? `<button class="toggle-row ${d.light ? 'on' : ''}" data-act="ts-light" aria-pressed="${d.light}">
+        <span class="grow"><b>Modo suave</b><span class="tiny muted" style="display:block">Menos series y sin finisher, ideal para recuperar</span></span>
+        <span class="switch" aria-hidden="true"></span>
+      </button>` : ''}
+      <div class="card tight" style="background:var(--bg2);margin:8px 0 16px" id="ts-preview">
+        <div class="small"><b>Vista previa:</b> ${dayTimePreviewText(d.di, d.minutes, isToday && d.light)}</div>
+      </div>
+      ${isToday
+        ? `<div class="stack">
+            <button class="btn primary lg block" data-act="ts-save-today">Aplicar solo hoy</button>
+            <button class="btn ghost block" data-act="ts-save-weekday">Guardar para todos los ${pluralWeekday(baseDay.weekday)}</button>
+          </div>`
+        : `<button class="btn primary lg block" data-act="ts-save-weekday">Guardar duración</button>`}`;
+  }
+
+  function openDayTimeSheet(di) {
+    const st = S();
+    const d = st.plan.days[di];
+    if (!d) return;
+    timeDraft = {
+      scope: 'day',
+      di,
+      minutes: clampMin(d.targetMinutes || Planner.getDayTargetMin(st.profile, d.weekday)),
+      light: false,
+    };
+    openSheet(renderTimeSheetHtml(), 'time-sheet');
+  }
+
+  function openTodayTimeSheet(di) {
+    const info = resolveDay(di);
+    if (!info) return;
+    timeDraft = {
+      scope: 'today',
+      di,
+      minutes: clampMin(info.activeTarget),
+      light: !!info.adapt?.light,
+    };
+    openSheet(renderTimeSheetHtml(), 'time-sheet');
+  }
+
+  function openMoveDaySheet(di) {
+    const st = S();
+    const curDay = st.plan.days[di];
+    if (!curDay) return;
+    const byW = new Map(st.plan.days.map((d, idx) => [d.weekday, { d, idx }]));
+    openSheet(`
+      <div class="sheet-head"><div><h2 style="margin-bottom:2px">Mover sesión</h2><div class="small muted">${esc(curDay.name)} (${Planner.DAYS[curDay.weekday]})</div></div><button class="icon-btn" data-act="close" aria-label="Cerrar">✕</button></div>
+      <p class="small muted" style="margin-bottom:12px">Elige un día libre para moverla, o uno ocupado para intercambiar las dos sesiones.</p>
+      <div class="list">${Planner.DAYS.map((name, w) => {
+        const occ = byW.get(w);
+        const isSelf = w === curDay.weekday;
+        return `<button class="li ${isSelf ? 'cur-day' : ''}" data-act="${isSelf ? 'close' : 'move-day-do'}" data-d="${di}" data-w="${w}">
+          <div class="grow"><b>${name}</b><div class="meta">${isSelf ? 'Día actual' : occ ? `Ocupado · ${esc(occ.d.name)} (intercambiar)` : 'Libre'}</div></div>
+          ${isSelf ? '<span class="badge acc">Actual</span>' : '<span class="chev">›</span>'}
+        </button>`;
+      }).join('')}</div>`, 'move-day');
+  }
+
+  /* ================= BIENESTAR ================= */
+  function viewWellness() {
+    return Wellness.renderView();
   }
 
   /* ================= PROGRESO ================= */
@@ -491,10 +1178,11 @@ const App = (() => {
         <div class="legend"><span><i></i>Mejor serie (${exP.type === 'time' ? 's' : 'reps'})</span><span><i class="b"></i>Total sesión</span></div>` : '<p class="muted small">Completa tu primera sesión para ver gráficas de cada ejercicio.</p>'}
       </div>
       <div class="card"><h3>Peso corporal</h3>
-        <div class="row"><input type="number" inputmode="decimal" step="0.1" id="bw" placeholder="kg" style="flex:1"><button class="btn primary" data-act="add-weight">Añadir</button></div>
+        <div class="row"><input type="number" inputmode="decimal" step="0.1" id="bw" placeholder="kg" class="grow"><button class="btn primary" data-act="add-weight">Añadir</button></div>
         ${body.length >= 2 ? `<div style="margin-top:10px">${lineChart(body.slice(-20).map(b => ({ l: new Date(b.date).getDate() + '/' + (new Date(b.date).getMonth() + 1), y: b.kg })))}</div>` : ''}
         ${body.length ? `<p class="small muted" style="margin:8px 0 0">Último: <b>${body[body.length - 1].kg} kg</b>${body.length >= 2 ? ` · Cambio total: ${(body[body.length - 1].kg - body[0].kg).toFixed(1)} kg` : ''}</p>` : ''}
       </div>
+      ${Wellness.renderProgressCard()}
       <div class="section-title">Historial</div>
       ${ss.length ? `<div class="list">${ss.slice().reverse().map(x => `<button class="li" data-act="session" data-id="${x.id}"><div class="grow"><b>${esc(x.dayName)}</b><div class="meta">${U.dateStr(x.date)} · ${U.fmt(x.duration)} · ${x.entries.reduce((a, e) => a + e.sets.filter(y => y.done).length, 0)} series ${['', '😫', '😓', '🙂', '😀', '🤩'][x.feeling || 0] || ''}</div></div><span class="chev">›</span></button>`).join('')}</div>` : '<div class="card muted small">Aún no hay sesiones registradas.</div>'}`;
   }
@@ -502,53 +1190,109 @@ const App = (() => {
   function sessionSheet(id) {
     const s = S().sessions.find(x => x.id === id);
     if (!s) return;
-    openSheet(`<div class="sheet-head"><div><h2 style="margin-bottom:2px">${esc(s.dayName)}</h2><div class="small muted">${new Date(s.date).toLocaleString('es-ES', { dateStyle: 'full', timeStyle: 'short' })}</div></div><button class="icon-btn" data-act="close">✕</button></div>
+    openSheet(`<div class="sheet-head"><div><h2 style="margin-bottom:2px">${esc(s.dayName)}</h2><div class="small muted">${new Date(s.date).toLocaleString('es-ES', { dateStyle: 'full', timeStyle: 'short' })}</div></div><button class="icon-btn" data-act="close" aria-label="Cerrar">✕</button></div>
       <div class="stats"><div class="stat"><b>${U.fmt(s.duration)}</b><span>Duración</span></div><div class="stat"><b>${s.entries.reduce((a, e) => a + e.sets.filter(y => y.done).length, 0)}</b><span>Series</span></div><div class="stat"><b>${['–', '😫', '😓', '🙂', '😀', '🤩'][s.feeling || 0]}</b><span>Sensación</span></div></div>
       <div class="list">${s.entries.map(e => { const ex = EX[e.exId]; return `<div class="li"><div class="thumb">${Fig.svg(e.exId)}</div><div class="grow"><b>${esc(ex.n)}</b><div class="meta">Objetivo ${e.target[0]}–${e.target[1]}${ex.type === 'time' ? ' s' : ''}</div><div>${e.sets.map(x => x.done ? `<span class="badge acc">${Planner.setVal(x)}${ex.type === 'time' ? 's' : ''}</span>` : '<span class="badge">–</span>').join(' ')}</div></div></div>`; }).join('')}</div>
-      ${s.finisher ? '<p class="small" style="margin-top:10px">⚡ Finisher completado</p>' : ''}
+      ${s.finisher ? '<p class="small" style="margin-top:10px">Finisher completado</p>' : ''}
       ${s.changes?.length ? `<h4 style="margin-top:14px">Cambios de nivel</h4>${s.changes.map(changeHtml).join('')}` : ''}
       ${s.notes ? `<h4 style="margin-top:14px">Notas</h4><p class="muted">${esc(s.notes)}</p>` : ''}
       <button class="btn danger block" style="margin-top:14px" data-act="del-session" data-id="${s.id}">Eliminar sesión</button>`);
   }
 
-  /* ================= BIBLIOTECA ================= */
-  function viewLibrary() {
+  /* ================= PERFIL (con hojas directas de 1 paso) ================= */
+  function openBasicsSheet() {
     const p = S().profile;
-    let list = EXERCISES.slice();
-    if (ui.libFam !== 'all') list = list.filter(e => e.fam === ui.libFam);
-    if (ui.libLvl !== 'all') list = list.filter(e => LEVEL_NAMES(e.lvl) === ui.libLvl);
-    if (ui.libMine) list = list.filter(e => Planner.hasEq(e, p.equipment));
-    list.sort((a, b) => (a.fam === b.fam ? a.lvl - b.lvl : Object.keys(FAMILIES).indexOf(a.fam) - Object.keys(FAMILIES).indexOf(b.fam)));
-    const c = (k, v, l) => `<button class="chip ${ui[k] === v ? 'on' : ''}" data-act="lib" data-k="${k}" data-v="${v}">${l}</button>`;
-    return `
-      <div class="top"><div><div class="small muted">${EXERCISES.length} ejercicios</div><h1>Ejercicios</h1></div></div>
-      <div class="chips" style="margin-bottom:10px">${c('libFam', 'all', 'Todos')}${Object.entries(FAMILIES).map(([k, f]) => c('libFam', k, f.short)).join('')}</div>
-      <div class="chips" style="margin-bottom:10px">${c('libLvl', 'all', 'Todos los niveles')}${['Principiante', 'Intermedio', 'Avanzado'].map(l => c('libLvl', l, l)).join('')}</div>
-      <div class="chips" style="margin-bottom:14px"><button class="chip ${ui.libMine ? 'on' : ''}" data-act="lib-mine">🎒 Solo con mi material</button></div>
-      <div class="list">${list.map(e => `<button class="li" data-act="ex" data-id="${e.id}"><div class="thumb">${Fig.svg(e.id)}</div><div class="grow"><b>${esc(e.n)}</b><div class="meta">${FAMILIES[e.fam].name}</div><span class="badge ${U.lvlCls(e.lvl)}">Nv ${e.lvl}</span></div><span class="chev">›</span></button>`).join('') || '<div class="li muted">No hay ejercicios con estos filtros.</div>'}</div>`;
+    profileDraft = { name: p.name || '', sex: p.sex || '', age: p.age, weight: p.weight, height: p.height };
+    openSheet(renderBasicsSheetHtml(), 'prof-basics');
+  }
+  function renderBasicsSheetHtml() {
+    const d = profileDraft;
+    const valid = d.age >= 12 && d.age <= 95 && d.weight >= 30 && d.weight <= 250 && d.height >= 120 && d.height <= 230;
+    return `<div class="sheet-head"><h2>Datos básicos</h2><button class="icon-btn" data-act="close" aria-label="Cerrar">✕</button></div>
+      <label class="field"><span>Nombre</span><input type="text" data-pbind="name" value="${esc(d.name)}" placeholder="Opcional" maxlength="30"></label>
+      <div class="small muted" style="font-weight:650;margin-bottom:6px">Sexo</div>
+      <div class="chips" style="margin-bottom:14px">${[['m', 'Hombre'], ['f', 'Mujer'], ['x', 'Prefiero no decirlo']].map(([v, l]) => `<button class="chip ${d.sex === v ? 'on' : ''}" data-act="pd-set" data-k="sex" data-v="${v}">${l}</button>`).join('')}</div>
+      <div class="grid3">
+        <label class="field"><span>Edad</span><input type="number" inputmode="numeric" min="12" max="95" data-pbind="age" value="${d.age}"></label>
+        <label class="field"><span>Peso (kg)</span><input type="number" inputmode="decimal" min="30" max="250" step="0.5" data-pbind="weight" value="${d.weight}"></label>
+        <label class="field"><span>Altura (cm)</span><input type="number" inputmode="numeric" min="120" max="230" data-pbind="height" value="${d.height}"></label>
+      </div>
+      <div class="bmi" id="pd-bmi">${bmiHtml(d)}</div>
+      <button class="btn primary lg block" id="pd-basics-save" data-act="pd-save-basics" ${valid ? '' : 'disabled'}>Guardar datos</button>`;
   }
 
-  /* ================= PERFIL ================= */
+  function openGoalSheet() {
+    const p = S().profile;
+    profileDraft = { goal: p.goal, interests: [...(p.interests || [])] };
+    openSheet(renderGoalSheetHtml(), 'prof-goal');
+  }
+  function renderGoalSheetHtml() {
+    const d = profileDraft;
+    return `<div class="sheet-head"><h2>Objetivo</h2><button class="icon-btn" data-act="close" aria-label="Cerrar">✕</button></div>
+      <p class="small muted" style="margin-bottom:10px">Al guardar se actualizan series, repeticiones y descansos conservando tus niveles y ejercicios.</p>
+      ${Object.entries(Planner.GOALS).map(([k, g]) => `<button class="opt ${d.goal === k ? 'on' : ''}" data-act="pd-set" data-k="goal" data-v="${k}"><span class="ico">${g.icon}</span><span class="grow"><b>${g.n}</b></span><span class="check">${d.goal === k ? '✓' : ''}</span></button>`).join('')}
+      <div class="small muted" style="font-weight:650;margin:12px 0 6px">También me interesa</div>
+      <div class="chips" style="margin-bottom:16px">${[['habilidades', 'Habilidades'], ['movilidad', 'Movilidad'], ['cardio', 'Cardio extra']].map(([v, l]) => `<button class="chip ${d.interests.includes(v) ? 'on' : ''}" data-act="pd-tog" data-k="interests" data-v="${v}">${l}</button>`).join('')}</div>
+      <button class="btn primary lg block" data-act="pd-save-goal">Guardar objetivo</button>`;
+  }
+
+  function openEquipmentSheet() {
+    const p = S().profile;
+    profileDraft = { equipment: [...(p.equipment || [])] };
+    openSheet(renderEquipmentSheetHtml(), 'prof-eq');
+  }
+  function renderEquipmentSheetHtml() {
+    const d = profileDraft;
+    return `<div class="sheet-head"><h2>Material disponible</h2><button class="icon-btn" data-act="close" aria-label="Cerrar">✕</button></div>
+      <p class="small muted" style="margin-bottom:10px">Si algún ejercicio actual requiere material que quitas, se sustituirá manteniendo tus niveles.</p>
+      ${EQUIPMENT.map(e => {
+        const on = d.equipment.includes(e.id);
+        return `<button class="opt ${on ? 'on' : ''}" data-act="pd-tog" data-k="equipment" data-v="${e.id}"><span class="ico">${e.icon}</span><span class="grow"><b>${e.name}</b></span><span class="check">${on ? '✓' : ''}</span></button>`;
+      }).join('')}
+      <button class="btn primary lg block" style="margin-top:8px" data-act="pd-save-eq">Guardar material</button>`;
+  }
+
+  function openLimitsSheet() {
+    const p = S().profile;
+    profileDraft = { limits: [...(p.limits || [])] };
+    openSheet(renderLimitsSheetHtml(), 'prof-lim');
+  }
+  function renderLimitsSheetHtml() {
+    const d = profileDraft;
+    return `<div class="sheet-head"><h2>Limitaciones o molestias</h2><button class="icon-btn" data-act="close" aria-label="Cerrar">✕</button></div>
+      <p class="small muted" style="margin-bottom:10px">Si algún ejercicio actual no es recomendable para estas zonas, se cambiará conservando tus niveles.</p>
+      ${LIMITS_OPTS.map(([id, ico, label]) => {
+        const on = d.limits.includes(id);
+        return `<button class="opt ${on ? 'on' : ''}" data-act="pd-tog" data-k="limits" data-v="${id}"><span class="ico">${ico}</span><span class="grow"><b>${label}</b></span><span class="check">${on ? '✓' : ''}</span></button>`;
+      }).join('')}
+      <button class="btn primary lg block" style="margin-top:8px" data-act="pd-save-lim">Guardar limitaciones</button>`;
+  }
+
   function viewProfile() {
     const st = S();
-    const p = st.profile, set = st.settings;
+    const p = st.profile, set = st.settings, w = st.wellness;
     const b = Planner.bmi(p);
     const E = Planner.energy(p);
+    const diet = Wellness.DIETS[w.dietPref] || Wellness.DIETS.omnivora;
+    const hasCustomTimes = Object.keys(p.dayMinutes || {}).length > 0;
+    const daysSummary = `${p.days.map(d => Planner.DAYS_S[d]).join(' ')} · ${hasCustomTimes ? 'variable' : p.minutes + ' min'}`;
     const tog = (k, l, sub) => `<button class="opt ${set[k] ? 'on' : ''}" data-act="setting" data-k="${k}"><span class="grow"><b>${l}</b>${sub ? `<span class="small muted">${sub}</span>` : ''}</span><span class="check">${set[k] ? '✓' : ''}</span></button>`;
-    const row = (l, v, step) => `<button class="li" data-act="edit-profile" data-step="${step}"><span class="grow">${l}</span><span class="muted small" style="text-align:right">${v}</span><span class="chev">›</span></button>`;
-    const lbl = { sedentary: 'Sedentaria', light: 'Ligera', moderate: 'Moderada', active: 'Muy activa' };
+    const row = (act, l, v) => `<button class="li" data-act="${act}"><span class="grow">${l}</span><span class="muted small" style="text-align:right">${v}</span><span class="chev">›</span></button>`;
+
     return `
       <div class="top"><h1>Perfil</h1></div>
       <div class="card hero"><h2>${esc(p.name || 'Atleta')}</h2><p class="muted small" style="margin:0">${p.age} años · ${p.weight} kg · ${p.height} cm · IMC ${b ? b.toFixed(1) : '–'} (${Planner.bmiLabel(b)})</p>${E ? `<p class="small" style="margin:6px 0 0">Gasto estimado ${E.tdee} kcal/día · Proteína ${E.prot[0]}–${E.prot[1]} g</p>` : ''}</div>
       <div class="list" style="margin-bottom:14px">
-        ${row('Datos básicos', `${p.weight} kg · ${p.height} cm`, 1)}
-        ${row('Fisionomía', { ecto: 'Ectomorfo', meso: 'Mesomorfo', endo: 'Endomorfo', unsure: 'Sin definir' }[p.bodyType] || '–', 2)}
-        ${row('Hábitos', `${lbl[p.activity] || ''} · ${p.sleep} h sueño`, 3)}
-        ${row('Test de nivel', `${p.tests.pushups} flex · ${p.tests.pullups ?? '–'} dom`, 4)}
-        ${row('Objetivo', Planner.GOALS[p.goal].n, 5)}
-        ${row('Días y duración', `${p.days.map(d => Planner.DAYS_S[d]).join(' ')} · ${p.minutes} min`, 6)}
-        ${row('Material', p.equipment.length ? p.equipment.length + ' elementos' : 'Ninguno', 7)}
-        ${row('Limitaciones', p.limits.length ? p.limits.length + ' zonas' : 'Ninguna', 8)}
+        ${row('prof-basics', 'Datos básicos', `${p.weight} kg · ${p.height} cm`)}
+        ${row('open-schedule', 'Días y tiempos de entreno', daysSummary)}
+        ${row('prof-diet', 'Comida y sueño', `${esc(diet.label)} · ${w.mealsPerDay} com. · ${w.sleepTarget} h`)}
+        ${row('prof-goal', 'Objetivo', esc(Planner.GOALS[p.goal].n))}
+        ${row('prof-eq', 'Material', p.equipment.length ? p.equipment.length + ' elementos' : 'Ninguno')}
+        ${row('prof-lim', 'Limitaciones', p.limits.length ? p.limits.length + ' zonas' : 'Ninguna')}
+      </div>
+      <div class="list" style="margin-bottom:14px">
+        <button class="li" data-act="edit-profile" data-step="2"><span class="grow">Test de nivel / Recalibrar</span><span class="muted small">${p.tests.pushups} flex · ${p.tests.pullups ?? 'sin barra'} dom</span><span class="chev">›</span></button>
+        <button class="li" data-act="edit-profile" data-step="0"><span class="grow">Repetir cuestionario inicial</span><span class="chev">›</span></button>
       </div>
       <div class="section-title">Entrenamiento</div>
       ${tog('auto', 'Progresión automática', 'Sube o baja de variante según tus resultados')}
@@ -559,7 +1303,7 @@ const App = (() => {
       <div class="section-title">Instalación</div>
       ${installCard()}
       <div class="section-title">Datos</div>
-      <div class="row" style="margin-bottom:10px"><button class="btn ghost grow" data-act="export">⬇️ Exportar copia</button><label class="btn ghost grow" style="cursor:pointer">⬆️ Importar<input type="file" accept="application/json" id="importFile" hidden></label></div>
+      <div class="row" style="margin-bottom:10px"><button class="btn ghost grow" data-act="export">Exportar copia</button><label class="btn ghost grow" style="cursor:pointer">Importar<input type="file" accept="application/json" id="importFile" hidden></label></div>
       <button class="btn danger block" data-act="reset">Borrar todos los datos</button>
       <p class="tiny muted center" style="margin-top:20px">Tus datos se guardan solo en este dispositivo. Haz una copia de seguridad de vez en cuando.<br>Esta app no sustituye el consejo médico.</p>`;
   }
@@ -567,8 +1311,13 @@ const App = (() => {
   let themeSet = false;
   function applyTheme() {
     const t = S().settings.theme;
-    // En 'auto' no se toca el atributo para respetar el tema del sistema o del visor
-    if (t === 'auto') { if (themeSet) document.documentElement.removeAttribute('data-theme'); themeSet = false; } else { document.documentElement.dataset.theme = t; themeSet = true; }
+    if (t === 'auto') {
+      if (themeSet) document.documentElement.removeAttribute('data-theme');
+      themeSet = false;
+    } else {
+      document.documentElement.dataset.theme = t;
+      themeSet = true;
+    }
   }
 
   /* ================= EVENTOS ================= */
@@ -581,28 +1330,107 @@ const App = (() => {
 
   const actions = {
     tab: el => go(el.dataset.v),
+    'plan-sub': el => { ui.planSub = el.dataset.v === 'library' ? 'library' : 'plan'; render(); },
     mob: el => mobSheet(el.dataset.id),
     install: async () => { if (!installEvt) return; installEvt.prompt(); try { await installEvt.userChoice; } catch (e) { /* noop */ } installEvt = null; render(); },
     'copy-url': () => { try { navigator.clipboard.writeText(APP_URL).then(() => toast('Dirección copiada'), () => toast('Mantén pulsada la dirección para copiarla')); } catch (e) { toast('Mantén pulsada la dirección para copiarla'); } },
     'go-install': () => { go('profile'); setTimeout(() => { const el = document.getElementById('install'); if (el) el.scrollIntoView({ behavior: 'smooth' }); }, 50); },
     'hide-install': () => { S().settings.hideInstall = true; Store.save(); render(); },
     close: () => closeSheet(),
+
+    // Onboarding
     'ob-next': () => { if (obStep < OB_STEPS.length - 1) { obStep++; window.scrollTo(0, 0); render(); } },
     'ob-back': () => { if (obStep > 0) { obStep--; render(); } },
     'ob-cancel': () => { ob = null; render(); },
     'ob-finish': async () => {
-      if (S().profile && S().sessions.length && !(await ask('Se regenerará la rutina con tus nuevos datos. Tu historial se conserva.', 'Regenerar rutina'))) return;
+      if (S().profile && S().sessions.length && !(await ask('Se actualizará la rutina con tus datos conservando tus niveles e historial.', 'Guardar cambios'))) return;
       finishOnboarding();
     },
-    'ob-set': el => { const v = el.dataset.num ? +el.dataset.v : el.dataset.v; ob[el.dataset.k] = v; render(); },
+    'ob-set': el => {
+      const v = el.dataset.num ? +el.dataset.v : el.dataset.v;
+      ob[el.dataset.k] = v;
+      render();
+    },
     'ob-tog': el => {
-      const k = el.dataset.k, v = el.dataset.num ? +el.dataset.v : el.dataset.v;
+      const k = el.dataset.k;
+      const v = el.dataset.num ? +el.dataset.v : el.dataset.v;
       const arr = ob[k] || (ob[k] = []);
       const i = arr.indexOf(v);
       if (i >= 0) arr.splice(i, 1); else arr.push(v);
+      if (k === 'days') arr.sort((a, b) => a - b);
       render();
     },
+    'ob-test': el => {
+      const k = el.dataset.k;
+      ob.tests[k] = el.dataset.v === 'null' ? null : +el.dataset.v;
+      render();
+    },
+
+    // Inicio y sesiones
+    'today-min': el => {
+      const st = S();
+      const di = +el.dataset.d;
+      const m = clampMin(el.dataset.m);
+      const baseDay = st.plan.days[di];
+      if (!baseDay) return;
+      const baseTarget = baseDay.targetMinutes || Planner.getDayTargetMin(st.profile, baseDay.weekday);
+      st.todayAdapt = m === baseTarget ? null : { dateKey: U.todayKey(), dayIndex: di, minutes: m, light: false };
+      Store.save();
+      render();
+    },
+    'today-time-sheet': el => openTodayTimeSheet(+el.dataset.d),
+    'day-time-sheet': el => openDayTimeSheet(+el.dataset.d),
+    'move-day': el => openMoveDaySheet(+el.dataset.d),
+    'move-day-do': el => {
+      const st = S();
+      const di = +el.dataset.d;
+      const w = +el.dataset.w;
+      const hadOther = st.plan.days.some((d, idx) => idx !== di && d.weekday === w);
+      Planner.moveDayToWeekday(st.plan, di, w, st.profile);
+      st.todayAdapt = null;
+      Store.save();
+      closeSheet();
+      render();
+      toast(hadOther ? 'Sesiones intercambiadas' : `Sesión movida al ${Planner.DAYS[w].toLowerCase()}`);
+    },
+    'open-schedule': openScheduleSheet,
+    'adapt-light': () => {
+      const st = S();
+      const today = U.todayIdx();
+      const di = st.plan.days.findIndex(d => d.weekday === today);
+      if (di >= 0) {
+        st.todayAdapt = { dateKey: U.todayKey(), dayIndex: di, minutes: 20, light: true };
+        Store.save();
+        if (view !== 'home') go('home'); else render();
+        toast('Sesión de hoy adaptada a 20 min suave');
+      } else {
+        const mobIdx = st.plan.days.findIndex(d => d.mobility);
+        const pickIdx = mobIdx >= 0 ? mobIdx : 0;
+        const softDay = Planner.adaptDayForToday(st.plan.days[pickIdx], 20, st.profile, st.plan.levels, { light: true });
+        Workout.start(pickIdx, softDay);
+      }
+    },
+    'start-today': el => {
+      const di = +el.dataset.d;
+      const info = resolveDay(di);
+      if (!info) return;
+      closeSheet(true);
+      Workout.start(di, info.adapt ? info.day : null);
+    },
     start: el => { closeSheet(true); Workout.start(+el.dataset.d); },
+    'pick-dur': el => {
+      pickDur = el.dataset.m ? +el.dataset.m : null;
+      refreshSheet(renderPickDayHtml());
+    },
+    'start-picked': el => {
+      const st = S();
+      const di = +el.dataset.d;
+      const d = st.plan.days[di];
+      if (!d) return;
+      const custom = pickDur != null ? Planner.adaptDayForToday(d, pickDur, st.profile, st.plan.levels) : null;
+      closeSheet(true);
+      Workout.start(di, custom);
+    },
     resume: () => Workout.resume(),
     'discard-active': async () => { if (await ask('¿Descartar la sesión en curso? Se perderá lo registrado.', 'Descartar', true)) { S().active = null; Store.save(); render(); } },
     'pick-day': pickDay,
@@ -617,11 +1445,108 @@ const App = (() => {
           if (c.to) d.items[k] = { ...Planner.prescribe(EX[c.to], st.profile, it.role), sets: it.sets };
           else if (c.kind === 'up') it.target = it.type === 'time' ? [it.target[0] + 5, it.target[1] + 5] : [it.target[0] + 2, it.target[1] + 2];
         });
+        if (c.to && st.plan.levels && EX[c.to]) st.plan.levels[EX[c.to].fam] = EX[c.to].lvl;
         c.applied = true;
       }
-      Store.save(); render(); toast('Rutina actualizada');
+      Store.save();
+      render();
+      toast('Rutina actualizada');
     },
-    'toggle-day': el => { const d = +el.dataset.d; const open = ui.openDay === d || (ui.openDay == null && S().plan.days[d].weekday === U.todayIdx()); ui.openDay = open ? -1 : d; render(); },
+
+    // Editor horario modal
+    'sched-day': el => {
+      const w = +el.dataset.w;
+      const idx = schedDraft.days.indexOf(w);
+      if (idx >= 0) {
+        if (schedDraft.days.length <= 1) { toast('Debes mantener al menos 1 día'); return; }
+        schedDraft.days.splice(idx, 1);
+      } else {
+        schedDraft.days.push(w);
+        schedDraft.days.sort((a, b) => a - b);
+      }
+      refreshSheet(renderScheduleSheetHtml());
+    },
+    'sched-min': el => {
+      schedDraft.minutes = clampMin(el.dataset.m);
+      refreshSheet(renderScheduleSheetHtml());
+    },
+    'sched-perday': () => {
+      schedDraft.perDay = !schedDraft.perDay;
+      if (schedDraft.perDay) {
+        for (const w of schedDraft.days) {
+          if (!schedDraft.dayMinutes[w]) schedDraft.dayMinutes[w] = schedDraft.minutes;
+        }
+      }
+      refreshSheet(renderScheduleSheetHtml());
+    },
+    'sched-dstep': el => {
+      const w = +el.dataset.w;
+      const cur = clampMin(schedDraft.dayMinutes[w] || schedDraft.minutes);
+      schedDraft.dayMinutes[w] = clampMin(cur + (+el.dataset.delta || 0));
+      const lbl = document.getElementById(`sched-dval-${w}`);
+      if (lbl) lbl.textContent = `${schedDraft.dayMinutes[w]} min`;
+      const prev = document.getElementById('sched-preview');
+      if (prev) prev.innerHTML = schedulePreviewList(schedDraft);
+    },
+    'sched-save': () => {
+      const st = S();
+      const dm = {};
+      if (schedDraft.perDay) {
+        for (const w of schedDraft.days) dm[w] = clampMin(schedDraft.dayMinutes[w] || schedDraft.minutes);
+      }
+      st.plan = Planner.updateSchedule(st.plan, st.profile, {
+        days: schedDraft.days,
+        minutes: schedDraft.minutes,
+        dayMinutes: dm,
+      });
+      st.todayAdapt = null;
+      Store.save();
+      closeSheet();
+      render();
+      toast('Horario actualizado');
+    },
+
+    // Editor de tiempo (día o solo hoy)
+    'ts-min': el => {
+      timeDraft.minutes = clampMin(el.dataset.m);
+      refreshSheet(renderTimeSheetHtml());
+    },
+    'ts-light': () => {
+      timeDraft.light = !timeDraft.light;
+      refreshSheet(renderTimeSheetHtml());
+    },
+    'ts-save-today': () => {
+      const st = S();
+      const d = st.plan.days[timeDraft.di];
+      if (!d) return;
+      const baseTarget = d.targetMinutes || Planner.getDayTargetMin(st.profile, d.weekday);
+      st.todayAdapt = (timeDraft.minutes === baseTarget && !timeDraft.light)
+        ? null
+        : { dateKey: U.todayKey(), dayIndex: timeDraft.di, minutes: timeDraft.minutes, light: !!timeDraft.light };
+      Store.save();
+      closeSheet();
+      render();
+      toast(`Sesión de hoy ajustada a ${timeDraft.minutes} min${timeDraft.light ? ' suave' : ''}`);
+    },
+    'ts-save-weekday': () => {
+      const st = S();
+      const d = st.plan.days[timeDraft.di];
+      if (!d) return;
+      Planner.updateDayDuration(st.plan, timeDraft.di, timeDraft.minutes, st.profile);
+      if (st.todayAdapt && st.todayAdapt.dayIndex === timeDraft.di) st.todayAdapt = null;
+      Store.save();
+      closeSheet();
+      render();
+      toast(`Duración guardada (${timeDraft.minutes} min)`);
+    },
+
+    // Rutina y biblioteca
+    'toggle-day': el => {
+      const d = +el.dataset.d;
+      const open = ui.openDay === d || (ui.openDay == null && S().plan.days[d].weekday === U.todayIdx());
+      ui.openDay = open ? -1 : d;
+      render();
+    },
     ex: (el, e) => { if (e.target.closest('[data-act="swap"]')) return; exerciseSheet(el.dataset.id, el.dataset.d, el.dataset.i); },
     swap: el => {
       const st = S();
@@ -632,18 +1557,110 @@ const App = (() => {
       toast('Variante cambiada');
     },
     regen: async () => {
-      if (!(await ask('Se creará una rutina nueva a partir de tu perfil y tus niveles actuales. Los cambios manuales de variantes se perderán.', 'Regenerar rutina'))) return;
+      if (!(await ask('Se actualizará la rutina con tu perfil actual conservando tus niveles y variantes elegidas. ¿Continuar?', 'Regenerar rutina'))) return;
       const st = S();
-      st.plan = Planner.generate(st.profile);
-      Store.save(); render(); toast('Rutina regenerada');
+      st.plan = Planner.generate(st.profile, st.plan);
+      st.todayAdapt = null;
+      Store.save();
+      render();
+      toast('Rutina actualizada');
     },
-    'edit-profile': el => { startOnboarding(+el.dataset.step || 1); render(); window.scrollTo(0, 0); },
+    lib: el => { ui[el.dataset.k] = el.dataset.v; render(); },
+    'lib-mine': () => { ui.libMine = !ui.libMine; render(); },
+    'lib-clear': () => {
+      ui.libQuery = '';
+      const inp = $('#lib-search');
+      if (inp) { inp.value = ''; inp.focus(); }
+      updateLibraryDom();
+    },
+    'lib-reset': () => {
+      ui.libQuery = '';
+      ui.libFam = 'all';
+      ui.libLvl = 'all';
+      ui.libMine = false;
+      render();
+    },
+
+    // Perfil directo
+    'prof-basics': openBasicsSheet,
+    'prof-diet': () => Wellness.openDietSheet(),
+    'prof-goal': openGoalSheet,
+    'prof-eq': openEquipmentSheet,
+    'prof-lim': openLimitsSheet,
+    'pd-set': el => {
+      profileDraft[el.dataset.k] = el.dataset.v;
+      if (ui.sheet === 'prof-basics') refreshSheet(renderBasicsSheetHtml());
+      else if (ui.sheet === 'prof-goal') refreshSheet(renderGoalSheetHtml());
+    },
+    'pd-tog': el => {
+      const k = el.dataset.k, v = el.dataset.v;
+      const arr = profileDraft[k] || (profileDraft[k] = []);
+      const i = arr.indexOf(v);
+      if (i >= 0) arr.splice(i, 1); else arr.push(v);
+      if (ui.sheet === 'prof-goal') refreshSheet(renderGoalSheetHtml());
+      else if (ui.sheet === 'prof-eq') refreshSheet(renderEquipmentSheetHtml());
+      else if (ui.sheet === 'prof-lim') refreshSheet(renderLimitsSheetHtml());
+    },
+    'pd-save-basics': () => {
+      const st = S();
+      st.profile.name = String(profileDraft.name || '').trim();
+      st.profile.sex = profileDraft.sex || '';
+      st.profile.age = +profileDraft.age;
+      st.profile.weight = +profileDraft.weight;
+      st.profile.height = +profileDraft.height;
+      Store.save();
+      closeSheet();
+      render();
+      toast('Datos básicos guardados');
+    },
+    'pd-save-goal': () => {
+      const st = S();
+      st.profile.goal = profileDraft.goal;
+      st.profile.interests = profileDraft.interests.slice();
+      st.plan = Planner.generate(st.profile, st.plan);
+      st.todayAdapt = null;
+      Store.save();
+      closeSheet();
+      render();
+      toast('Objetivo actualizado');
+    },
+    'pd-save-eq': () => {
+      const st = S();
+      st.profile.equipment = profileDraft.equipment.slice();
+      const changedPlan = hasDisallowedExercise(st.plan, st.profile);
+      if (changedPlan) {
+        st.plan = Planner.generate(st.profile, st.plan);
+        st.todayAdapt = null;
+      }
+      Store.save();
+      closeSheet();
+      render();
+      toast(changedPlan ? 'Material guardado y rutina adaptada' : 'Material guardado');
+    },
+    'pd-save-lim': () => {
+      const st = S();
+      st.profile.limits = profileDraft.limits.slice();
+      const changedPlan = hasDisallowedExercise(st.plan, st.profile);
+      if (changedPlan) {
+        st.plan = Planner.generate(st.profile, st.plan);
+        st.todayAdapt = null;
+      }
+      Store.save();
+      closeSheet();
+      render();
+      toast(changedPlan ? 'Limitaciones guardadas y rutina adaptada' : 'Limitaciones guardadas');
+    },
+    'edit-profile': el => { startOnboarding(+el.dataset.step || 0); render(); window.scrollTo(0, 0); },
+
+    // Progreso
     session: el => sessionSheet(el.dataset.id),
     'del-session': async el => {
       if (!(await ask('¿Eliminar esta sesión del historial?', 'Eliminar', true))) return;
       const st = S();
       st.sessions = st.sessions.filter(s => s.id !== el.dataset.id);
-      Store.save(); closeSheet(); render();
+      Store.save();
+      closeSheet();
+      render();
     },
     'add-weight': () => {
       const v = parseFloat(($('#bw').value || '').replace(',', '.'));
@@ -651,14 +1668,16 @@ const App = (() => {
       const st = S();
       st.body.push({ date: Date.now(), kg: v });
       st.profile.weight = v;
-      Store.save(); render(); toast('Peso registrado');
+      Store.save();
+      render();
+      toast('Peso registrado');
     },
-    lib: el => { ui[el.dataset.k] = el.dataset.v; render(); },
-    'lib-mine': () => { ui.libMine = !ui.libMine; render(); },
+
+    // Ajustes y datos
     setting: el => { const st = S(); st.settings[el.dataset.k] = !st.settings[el.dataset.k]; Store.save(); render(); },
     export: () => {
       const json = JSON.stringify(S(), null, 2);
-      openSheet(`<div class="sheet-head"><h2>Copia de seguridad</h2><button class="icon-btn" data-act="close">✕</button></div>
+      openSheet(`<div class="sheet-head"><h2>Copia de seguridad</h2><button class="icon-btn" data-act="close" aria-label="Cerrar">✕</button></div>
         <p class="small muted">Guarda este texto en un archivo .json o en tus notas. Para restaurarlo, usa «Importar» en el perfil.</p>
         <textarea id="exportTxt" readonly class="mono">${esc(json)}</textarea>
         <div class="row" style="margin-top:10px"><button class="btn primary grow" data-act="copy-export">Copiar</button><button class="btn ghost grow" data-act="download-export">Descargar .json</button></div>`);
@@ -672,34 +1691,109 @@ const App = (() => {
       const blob = new Blob([JSON.stringify(S(), null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `calistenia-copia-${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = `calistenia-copia-${U.todayKey()}.json`;
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     },
     reset: async () => {
-      if (!(await ask('Se borrarán perfil, rutina e historial de este dispositivo. No se puede deshacer.', 'Borrar todo', true))) return;
-      Store.reset(); ob = null; view = 'home'; render();
+      if (!(await ask('Se borrarán perfil, rutina, bienestar e historial de este dispositivo. No se puede deshacer.', 'Borrar todo', true))) return;
+      Store.reset();
+      ob = null;
+      view = 'home';
+      render();
     },
   };
 
   function bind() {
     document.addEventListener('click', e => {
       const el = e.target.closest('[data-act]');
-      if (!el || el.tagName === 'SELECT') return;
+      if (!el || el.tagName === 'SELECT' || el.tagName === 'INPUT') return;
       const fn = actions[el.dataset.act];
       if (fn) { e.preventDefault(); fn(el, e); }
     });
+
     document.addEventListener('input', e => {
       const el = e.target;
+
+      // Buscador instantáneo de Biblioteca sin perder foco
+      if (el.id === 'lib-search') {
+        ui.libQuery = el.value;
+        updateLibraryDom();
+        return;
+      }
+
+      // Deslizador de duración en Onboarding
+      if (el.dataset.act === 'ob-min-range' && ob) {
+        ob.minutes = clampMin(el.value);
+        const mv = $('#ob-min-val');
+        if (mv) mv.textContent = `${ob.minutes} min`;
+        document.querySelectorAll('#ob-min-chips .chip').forEach(ch => ch.classList.toggle('on', +ch.dataset.v === ob.minutes));
+        const sp = $('#ob-split-preview');
+        if (sp) sp.innerHTML = `<div class="small"><b>${esc(Planner.SPLIT_NAMES[ob.days.length] || 'Elige al menos 1 día')}</b></div><div class="tiny muted">${ob.days.length} día(s)/semana · ~${ob.minutes} min/sesión${ob.days.length >= 5 ? ' · Al empezar se recomiendan 3–4 días' : ''}</div>`;
+        return;
+      }
+
+      // Deslizador de duración en editor de horario
+      if (el.dataset.act === 'sched-range' && schedDraft) {
+        schedDraft.minutes = clampMin(el.value);
+        const mv = $('#sched-min-val');
+        if (mv) mv.textContent = `${schedDraft.minutes} min`;
+        document.querySelectorAll('#sched-min-chips .chip').forEach(ch => ch.classList.toggle('on', +ch.dataset.m === schedDraft.minutes));
+        const prev = $('#sched-preview');
+        if (prev) prev.innerHTML = schedulePreviewList(schedDraft);
+        return;
+      }
+
+      // Deslizador de tiempo (hoy o día concreto)
+      if (el.dataset.act === 'ts-range' && timeDraft) {
+        timeDraft.minutes = clampMin(el.value);
+        const mv = $('#ts-min-val');
+        if (mv) mv.textContent = `${timeDraft.minutes} min`;
+        document.querySelectorAll('#ts-min-chips .chip').forEach(ch => ch.classList.toggle('on', +ch.dataset.m === timeDraft.minutes));
+        const prev = $('#ts-preview');
+        if (prev) prev.innerHTML = `<div class="small"><b>Vista previa:</b> ${dayTimePreviewText(timeDraft.di, timeDraft.minutes, timeDraft.scope === 'today' && timeDraft.light)}</div>`;
+        return;
+      }
+
+      // Hoja de datos básicos en Perfil
+      if (el.dataset.pbind && profileDraft) {
+        profileDraft[el.dataset.pbind] = el.type === 'number' ? (el.value === '' ? '' : +el.value) : el.value;
+        const b = $('#pd-bmi');
+        if (b) b.innerHTML = bmiHtml(profileDraft);
+        const saveBtn = $('#pd-basics-save');
+        if (saveBtn) {
+          saveBtn.disabled = !(profileDraft.age >= 12 && profileDraft.age <= 95 && profileDraft.weight >= 30 && profileDraft.weight <= 250 && profileDraft.height >= 120 && profileDraft.height <= 230);
+        }
+        return;
+      }
+
+      // Campos del onboarding
       if (el.dataset.bind && ob) {
-        const v = el.type === 'number' ? (el.value === '' ? '' : +el.value) : el.value;
+        const v = el.type === 'number' ? (el.value === '' ? (el.dataset.bind === 'tests.pullups' ? null : '') : +el.value) : el.value;
         setPath(ob, el.dataset.bind, v);
-        if (el.dataset.bind === 'weight' || el.dataset.bind === 'height') { const b = $('#bmi'); if (b) b.innerHTML = bmiHtml(); }
+        if (el.dataset.bind === 'weight' || el.dataset.bind === 'height') {
+          const b = $('#bmi');
+          if (b) b.innerHTML = bmiHtml();
+        }
+        if (el.dataset.bind.startsWith('tests.')) {
+          const key = el.dataset.bind.slice(6);
+          const unit = key === 'plank' ? 's' : 'reps';
+          const sum = document.getElementById(`sum-test-${key}`);
+          if (sum) sum.textContent = `Ajustar número exacto (${v === null ? 'Sin barra' : v === '' ? 'Sin ajustar' : v + ' ' + unit})`;
+          const block = el.closest('.test-block');
+          if (block) {
+            block.querySelectorAll('[data-act="ob-test"]').forEach(ch => {
+              const cv = ch.dataset.v === 'null' ? null : +ch.dataset.v;
+              ch.classList.toggle('on', testChipActive(key, cv));
+            });
+          }
+        }
         const nx = document.querySelector('[data-act="ob-next"]');
-        const st = OB_STEPS[obStep];
-        if (nx && st.valid) nx.disabled = !st.valid();
+        const step = OB_STEPS[obStep];
+        if (nx && step.valid) nx.disabled = !step.valid();
       }
     });
+
     document.addEventListener('change', e => {
       const el = e.target;
       const st = S();
@@ -712,12 +1806,17 @@ const App = (() => {
           try {
             const data = JSON.parse(r.result);
             if (!data.profile || !data.plan) throw new Error('formato');
-            Store.replace(data); applyTheme(); render(); toast('Copia importada');
+            Store.replace(data);
+            migrateState();
+            applyTheme();
+            render();
+            toast('Copia importada');
           } catch (err) { toast('Archivo no válido'); }
         };
         r.readAsText(el.files[0]);
       }
     });
+
     window.addEventListener('popstate', () => {
       if (skipPop) { skipPop = false; return; }
       if (Workout.isOpen()) { Workout.onBack(); return; }
@@ -727,13 +1826,31 @@ const App = (() => {
 
   function init() {
     applyTheme();
+    migrateState();
     bind();
-    if (S().plan && S().profile && Planner.refreshMobility(S().plan, S().profile)) Store.save();
     const h = location.hash.slice(1);
-    if (['home', 'plan', 'progress', 'library', 'profile'].includes(h)) view = h;
+    if (h === 'library') {
+      view = 'plan';
+      ui.planSub = 'library';
+    } else if (['home', 'plan', 'wellness', 'progress', 'profile'].includes(h)) {
+      view = h;
+    }
     render();
     if (S().active && S().profile) setTimeout(() => toast('Tienes un entrenamiento a medias'), 400);
   }
 
-  return { init, render, go, toast, ask, openSheet, closeSheet, exerciseSheet, changeHtml, keyList, safeList };
+  return {
+    init,
+    render,
+    go,
+    toast,
+    ask,
+    openSheet,
+    closeSheet,
+    exerciseSheet,
+    changeHtml,
+    keyList,
+    safeList,
+    openScheduleSheet,
+  };
 })();

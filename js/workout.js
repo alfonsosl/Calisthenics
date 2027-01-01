@@ -37,7 +37,7 @@ const Workout = (() => {
   /* ---------- Construcción de pasos ---------- */
   function buildSteps(day) {
     const steps = [];
-    for (const id of day.warmup) steps.push({ k: 'warm', id, secs: MOBILITY[id].secs });
+    for (const id of day.warmup) if (MOBILITY[id]) steps.push({ k: 'warm', id, secs: MOBILITY[id].secs });
     day.items.forEach((it, ii) => {
       const ex = EX[it.exId];
       for (let s = 0; s < it.sets; s++) {
@@ -59,16 +59,28 @@ const Workout = (() => {
         if (!last) steps.push({ k: 'irest', secs: j === f.ids.length - 1 ? f.rest * 2 : f.rest, r, j });
       });
     }
-    for (const id of day.cooldown) steps.push({ k: 'cool', id, secs: MOBILITY[id].secs });
+    for (const id of day.cooldown) if (MOBILITY[id]) steps.push({ k: 'cool', id, secs: MOBILITY[id].secs });
     steps.push({ k: 'summary' });
     return steps;
   }
 
-  async function start(dayIndex) {
+  function todayDateKey() {
+    if (typeof U !== 'undefined' && typeof U.todayKey === 'function') return U.todayKey();
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  async function start(dayIndex, customDay = null) {
     const st = S();
     if (st.active && !(await App.ask('Ya tienes una sesión a medias. ¿Empezar una nueva y descartar la anterior?', 'Empezar nueva', true))) { resume(); return; }
-    const day = st.plan.days[dayIndex];
-    W = { dayIndex, day: JSON.parse(JSON.stringify(day)), steps: buildSteps(day), i: 0, startedAt: Date.now(), results: {}, timer: null, finDone: false, feeling: 0, notes: '', inputs: {} };
+    const planDay = st.plan && st.plan.days ? st.plan.days[dayIndex] : null;
+    const day = customDay || planDay;
+    if (!day) return;
+    const planTarget = planDay ? (planDay.targetMinutes || Planner.getDayTargetMin(st.profile, planDay.weekday)) : null;
+    const targetMinutes = day.targetMinutes || Planner.getDayTargetMin(st.profile, day.weekday);
+    const light = !!day.light;
+    const adapted = light || (planTarget != null && targetMinutes !== planTarget);
+    W = { dayIndex, day: JSON.parse(JSON.stringify(day)), targetMinutes, light, adapted, steps: buildSteps(day), i: 0, startedAt: Date.now(), results: {}, timer: null, finDone: false, feeling: 0, notes: '', inputs: {} };
     st.active = W; Store.save();
     open();
   }
@@ -78,6 +90,7 @@ const Workout = (() => {
     let el = document.getElementById('workout');
     if (!el) { el = document.createElement('div'); el.id = 'workout'; document.body.appendChild(el); }
     el.classList.remove('hidden');
+    document.documentElement.style.overflow = 'hidden';
     document.body.style.overflow = 'hidden';
     try { history.pushState({ workout: 1 }, ''); } catch (e) { /* noop */ }
     keepAwake();
@@ -89,6 +102,7 @@ const Workout = (() => {
     clearInterval(tickId); tickId = null;
     const el = document.getElementById('workout');
     if (el) { el.innerHTML = ''; el.classList.add('hidden'); }
+    document.documentElement.style.overflow = '';
     document.body.style.overflow = '';
     if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
     W = null;
@@ -200,9 +214,19 @@ const Workout = (() => {
   function ring(numHtml, frac, cls = '') {
     return `<div class="ring ${cls}"><svg viewBox="0 0 120 120"><circle class="bg" cx="60" cy="60" r="54"/><circle class="fg" cx="60" cy="60" r="54" stroke-dasharray="${ringLen}" style="stroke-dashoffset:${ringLen * (1 - frac)}"/></svg><div class="num">${numHtml}</div></div>`;
   }
+  function adaptedBadge() {
+    const st = S();
+    const planDay = st.plan && st.plan.days ? st.plan.days[W.dayIndex] : null;
+    const planMin = planDay ? (planDay.targetMinutes || Planner.getDayTargetMin(st.profile, planDay.weekday)) : null;
+    const targetMin = W.targetMinutes || (W.day && W.day.targetMinutes) || planMin;
+    const isLight = !!(W.light || (W.day && W.day.light));
+    const isAdapted = isLight || !!W.adapted || (planMin != null && targetMin != null && targetMin !== planMin);
+    if (!isAdapted || targetMin == null) return '';
+    return `<div style="margin:-6px 0 8px"><span class="badge acc">Sesión adaptada · ${targetMin} min${isLight ? ' suave' : ''}</span></div>`;
+  }
   function header(title) {
     const pct = W.i / (W.steps.length - 1) * 100;
-    return `<div class="wo-top"><button class="icon-btn" data-wo="exit" aria-label="Salir">✕</button><div class="ttl"><b>${esc(W.day.name)}</b><span class="small muted">${title}</span></div><span class="clock" id="wo-clock">${U.fmt((Date.now() - W.startedAt) / 1000)}</span></div><div class="wo-prog"><div style="width:${pct}%"></div></div>`;
+    return `<div class="wo-top"><button class="icon-btn" data-wo="exit" aria-label="Salir">✕</button><div class="ttl"><b>${esc(W.day.name)}</b><span class="small muted">${title}</span></div><span class="clock" id="wo-clock">${U.fmt((Date.now() - W.startedAt) / 1000)}</span></div><div class="wo-prog"><div style="width:${pct}%"></div></div>${adaptedBadge()}`;
   }
   function setDots(it, s) {
     return `<div class="sets-dots">${Array.from({ length: it.sets }, (_, k) => `<i class="${k < s ? 'done' : k === s ? 'cur' : ''}"></i>`).join('')}</div>`;
@@ -232,9 +256,11 @@ const Workout = (() => {
     const left = remaining();
     const n = W.steps.filter(s => s.k === st.k).length;
     const idx = W.steps.filter((s, j) => s.k === st.k && j <= W.i).length;
+    const skipLbl = st.k === 'warm' ? 'Saltar calentamiento' : 'Ir al resumen';
     return `${header(`${phase} ${idx}/${n}`)}<div class="wo-body">
-      <div class="phase">${phase}</div><h2 class="wo-name">${esc(m.n)}</h2><p class="muted">${esc(m.desc)}</p>
-      ${m.fig && Fig.has(m.fig) ? `<div class="wo-fig">${Fig.svg(m.fig, { animate: true, marks: cueMarks(m.cues) })}</div>` : ''}
+      <div class="row between" style="align-items:center;margin-bottom:2px"><div class="phase" style="margin:0">${phase}</div><button class="link small" data-wo="skip-phase">${skipLbl}</button></div>
+      <h2 class="wo-name">${esc(m.n)}</h2><p class="muted small" style="margin:0 0 6px">${esc(m.desc)}</p>
+      ${m.fig && Fig.has(m.fig) ? `<div class="wo-fig" style="margin:4px 0 8px">${Fig.svg(m.fig, { animate: true, marks: cueMarks(m.cues) })}</div>` : ''}
       ${m.cues && m.cues.length ? `<div class="wo-keys">${App.keyList(m.cues)}</div>` : ''}
       ${ring(`<div><b id="t-num">${U.fmt(Math.ceil(left))}</b></div>`, left / W.timer.total, 'small work')}
       <div class="wo-actions">${timerControls()}</div></div>`;
@@ -246,14 +272,18 @@ const Workout = (() => {
     const last = lastResults(ex.id);
     const lastTxt = last ? last.map(x => (x.done ? Planner.setVal(x) : '–')).join(' · ') + (ex.type === 'time' ? ' s' : '') : null;
     const side = st.side ? ` · lado ${st.side === 1 ? 'derecho' : 'izquierdo'}` : '';
+    const mainCue = ex.cues && ex.cues[0] ? (Array.isArray(ex.cues[0]) ? ex.cues[0][1] : ex.cues[0]) : '';
+    const safeListHtml = ex.safe && ex.safe.length ? `<ul class="wo-safe-list">${ex.safe.map(s => `<li>${esc(s)}</li>`).join('')}</ul>` : '';
+    const tipsHtml = ex.cues && ex.cues.length
+      ? `${mainCue ? `<p class="wo-safe"><b>Clave:</b> ${esc(mainCue)}</p>` : ''}<details class="wo-tips"><summary>📋 Ver técnica completa (${ex.cues.length} claves y seguridad)</summary><div class="wo-keys">${App.keyList(ex.cues)}</div>${safeListHtml}</details>`
+      : (safeListHtml ? `<details class="wo-tips"><summary>📋 Ver seguridad</summary>${safeListHtml}</details>` : '');
     const head = `${header(`Ejercicio ${st.ii + 1}/${W.day.items.length}`)}<div class="wo-body">
       <div class="phase">${it.role === 'skill' ? 'Habilidad' : 'Serie'} ${st.s + 1} de ${it.sets}${side}</div>
       <h2 class="wo-name">${esc(ex.n)}</h2>
       <div class="target">Objetivo: <b>${U.targetText(it, ex)}</b></div>
       ${setDots(it, st.s)}
       <div class="wo-fig">${Fig.svg(ex.id, { animate: true, marks: cueMarks(ex.cues) })}</div>
-      <div class="wo-keys">${App.keyList(ex.cues)}</div>
-      ${ex.safe && ex.safe[0] ? `<p class="wo-safe">🛡️ ${esc(ex.safe[0])}</p>` : ''}
+      ${tipsHtml}
       ${lastTxt ? `<div class="lastline">Última vez: ${lastTxt}</div>` : '<div class="lastline">Primera vez: elige una cifra cómoda con buena técnica.</div>'}`;
     if (ex.type === 'time') {
       const t = W.timer;
@@ -303,6 +333,8 @@ const Workout = (() => {
     const day = W.day;
     return {
       id: U.uid(), date: W.startedAt, end: Date.now(), dayIndex: W.dayIndex, dayName: day.name,
+      targetMinutes: W.targetMinutes || day.targetMinutes || Planner.getDayTargetMin(S().profile, day.weekday),
+      light: !!(W.light || day.light),
       duration: Math.round((Date.now() - W.startedAt) / 1000),
       entries: day.items.map((it, ii) => ({ exId: it.exId, target: it.target, sets: (W.results[ii] || []).filter(Boolean) })),
       finisher: !!(day.finisher && W.finDone), feeling: W.feeling, notes: W.notes,
@@ -381,6 +413,13 @@ const Workout = (() => {
     },
     prev: () => prev(),
     skip: () => next(),
+    'skip-phase': () => {
+      const k = cur().k;
+      let j = W.i + 1;
+      while (j < W.steps.length - 1 && W.steps[j].k === k) j++;
+      W.i = j;
+      enterStep();
+    },
     pause: () => {
       const t = W.timer;
       if (!t) return;
@@ -405,6 +444,7 @@ const Workout = (() => {
       if (!ses.entries.some(e => e.sets.some(x => x.done)) && !(await App.ask('No has registrado ninguna serie. ¿Guardar igualmente?', 'Guardar'))) return;
       st.sessions.push(ses);
       ses.changes = Planner.applyProgress(st.plan, ses, st.profile, st.sessions, st.settings.auto);
+      if (st.todayAdapt && st.todayAdapt.dateKey === todayDateKey()) st.todayAdapt = null;
       st.active = null;
       Store.save();
       close();

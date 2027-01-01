@@ -1,21 +1,30 @@
 # Calistenia
 
-App móvil (PWA) de entrenamiento de calistenia con poco material. Funciona sin conexión, se instala en la pantalla de inicio de Android/iOS y guarda los datos solo en el dispositivo.
+App móvil (PWA) de entrenamiento de calistenia con poco material, acompañada de un módulo sencillo de comidas, hidratación y sueño. Funciona sin conexión, se instala en la pantalla de inicio de Android/iOS y guarda los datos solo en el dispositivo.
 
 ## Funcionalidades
 
-- **Cuestionario inicial**: datos básicos (peso, altura, IMC), fisionomía, hábitos (actividad, sueño, alimentación, estrés), test de nivel (flexiones, dominadas, sentadillas, plancha), objetivo, días disponibles, duración, material y lesiones.
-- **Rutina personalizada** según los días elegidos:
-  1 día cuerpo completo · 2-3 días cuerpo completo A/B/C · 4 días torso/pierna · 5 días empuje/tracción/pierna + torso/pierna · 6 días PPL ×2 · 7 días PPL ×2 + recuperación activa.
-  Series, repeticiones y descansos según objetivo (fuerza, hipertrofia, resistencia, pérdida de grasa, habilidades, salud). Calentamiento y vuelta a la calma adaptados a cada sesión; finisher por intervalos si el objetivo lo pide.
-- **85 ejercicios** (+17 de movilidad) en 12 familias de movimiento con niveles 1-10 (principiante → avanzado), filtrados por el material disponible y las limitaciones (muñecas, hombros, codos, rodillas, lumbar).
-- **Figuras animadas con aspecto humano** de cada ejercicio (SVG con cinemática directa + IK), con los **puntos clave numerados sobre la figura** (articulaciones y líneas de alineación), postura correcta, pautas para no lesionarse, errores comunes y escalera de progresión.
-- **Calentamiento (5-7 min) y estiramientos (4-6 min)** en cada sesión, adaptados a los músculos del día, cada uno con su figura animada.
-- **Modo entrenamiento** (subaplicación a pantalla completa): calentamiento guiado, registro de cada serie, cuenta atrás de descansos (±15 s, pausa, saltar), cronómetro para ejercicios isométricos, finisher por intervalos, pitidos, vibración y pantalla siempre encendida. Si sales, puedes retomarlo después.
+- **Cuestionario inicial rápido (6 pasos)**: datos básicos (peso, altura, IMC), actividad y experiencia, test de nivel con chips rápidos (con opción de ajustar el número exacto), objetivo y días/duración (10–90 min con vista en vivo del reparto), estilo de vida (alimentación, comidas al día, sueño, material y limitaciones) y resumen del plan inicial.
+- **Rutina personalizada y flexible** según los días elegidos:
+  1 día cuerpo completo · 2–3 días cuerpo completo A/B/C · 4 días torso/pierna · 5 días empuje/tracción/pierna + torso/pierna · 6 días PPL ×2 · 7 días PPL ×2 + recuperación activa.
+  - **Adaptación real de duración (10–90 min)**: selector rápido en *Inicio* (`15' / 20' / 30' / 45' / 60'` y ajuste fino con modo suave) para adaptar solo la sesión de hoy sin tocar el resto de la semana.
+  - **Horario y tiempos por día sin perder progreso**: editor dedicado para activar/desactivar días, fijar duración base o distinta por día y mover/intercambiar sesiones de la semana conservando tus niveles y variantes.
+  - Series, repeticiones y descansos ajustados según objetivo (fuerza, hipertrofia, resistencia, pérdida de grasa, habilidades, salud). Calentamiento y vuelta a la calma adaptados a cada sesión; finisher por intervalos cuando aplica.
+- **Bienestar (comidas, hidratación y sueño)**:
+  - Checklist diario de comidas (3, 4 o 5 tomas) con etiquetas rápidas de proteína y verdura/fruta.
+  - **¿Qué como ahora?**: 43 ideas rápidas (5–15 min) filtradas por preferencia alimentaria (*Omnívora, Mediterránea, Vegetariana, Vegana, Sin gluten*) y franja horaria.
+  - **Guía visual por porciones** (palmas, puños y pulgares) sin pesar comida ni contar calorías, más estimación energética orientativa desplegable.
+  - **Hidratación diaria** en vasos (250 ml) con barra de progreso.
+  - **Sueño y recuperación**: registro rápido de horas y calidad, horario ideal para acostarse y dejar pantallas, hábitos nocturnos, gráfica de los últimos 7 días, aviso de entreno suave (20 min) cuando duermes poco y **respiración guiada 4–2–6 (2 min)**.
+- **85 ejercicios** (+**20 de movilidad**) en 12 familias de movimiento con niveles 1–10 (principiante → avanzado), filtrados por el material disponible y las limitaciones (muñecas, hombros, codos, rodillas, lumbar).
+- **Biblioteca integrada con buscador instantáneo** dentro de *Rutina → Biblioteca*: búsqueda sin acentos por nombre, músculo o descripción, filtros por familia, nivel y material propio, con contador en vivo.
+- **Figuras animadas con aspecto humano** de cada ejercicio (SVG con cinemática directa + IK), puntos clave numerados sobre la figura, postura correcta, pautas para no lesionarse, errores comunes y escalera de progresión.
+- **Calentamiento y estiramientos** adaptados a los músculos y duración de cada sesión, cada uno con su figura animada.
+- **Modo entrenamiento** a pantalla completa: calentamiento guiado, registro de series, técnica desplegable para no saturar la pantalla, cuenta atrás de descansos (±15 s, pausa, saltar), cronómetro para isométricos, finisher por intervalos, pitidos, vibración y pantalla siempre encendida. Badge informativo si la sesión está adaptada.
 - **Progresión automática** (doble progresión): al completar todas las series en el máximo del rango sube a la siguiente variante; dos sesiones muy por debajo del objetivo bajan un nivel.
-- **Progreso**: sesiones por semana, evolución por ejercicio, récords, peso corporal e historial.
-- **Recomendaciones**: energía (Mifflin-St Jeor), proteína, hidratación, sueño, estrés, volumen, material que conviene comprar, lesiones y avisos según el historial (estancamiento, descarga, inactividad).
-- Exportar/importar copia de seguridad en JSON. Tema claro/oscuro.
+- **Progreso**: sesiones por semana, evolución por ejercicio, récords, peso corporal, tarjeta semanal de bienestar (sueño medio, agua media, comidas y correlación con sensación entrenando) e historial.
+- **Recomendaciones**: energía (Mifflin-St Jeor), proteína, hidratación, sueño (integrando tus registros recientes), estrés, volumen, material útil, limitaciones y avisos por historial (estancamiento, descarga, inactividad).
+- **Edición directa en Perfil** (hojas de 1 paso para datos básicos, horario, dieta/sueño, objetivo, material y limitaciones), exportar/importar copia de seguridad en JSON y tema automático/claro/oscuro.
 
 ## Probarla
 
@@ -32,7 +41,7 @@ python3 -m http.server 8000
 
 1. GitHub Pages gratis solo funciona con repositorios públicos. Este repositorio es privado: o lo haces público (*Settings → General → Danger Zone → Change visibility*), o necesitas un plan de pago. Tus datos de entrenamiento no están en el código; se quedan en el móvil.
 2. *Settings → Pages → Build and deployment → Source: Deploy from a branch*. Rama `claude/calistenia-mobile-app-s4iqy9` (o `main` cuando la fusiones), carpeta `/ (root)` → *Save*. Alternativa tras fusionar en `main`: *Source: GitHub Actions* y el workflow `.github/workflows/pages.yml` la publica en cada push.
-3. En 1-2 minutos estará en `https://alfonsosl.github.io/Calisthenics/`.
+3. En 1–2 minutos estará en `https://alfonsosl.github.io/Calisthenics/`.
 
 **2. Instalar en el móvil:**
 
@@ -56,14 +65,15 @@ npx cap add android && npx cap open android   # compilar desde Android Studio
 ```
 index.html            Punto de entrada
 manifest.webmanifest  Metadatos de instalación (PWA)
-sw.js                 Service worker (uso sin conexión)
-css/styles.css        Estilos (móvil primero, claro/oscuro)
+sw.js                 Service worker (caché v3, uso sin conexión)
+css/styles.css        Estilos (móvil primero, tema claro/oscuro)
 js/figures.js         Motor de figuras animadas (SVG, FK + IK)
 js/poses.js           Pose de cada ejercicio
 js/exercises.js       Base de datos de ejercicios, material y movilidad
 js/keys.js            Postura correcta, puntos clave y prevención de lesiones
-js/planner.js         Evaluación de nivel, generación de rutina, progresión y recomendaciones
-js/app.js             Interfaz: cuestionario, inicio, rutina, progreso, biblioteca, perfil
+js/planner.js         Evaluación, generación, adaptación por duración (10–90 min), progresión y recomendaciones
+js/wellness.js        Bienestar: comidas rápidas, porciones, hidratación, sueño y respiración guiada
+js/app.js             Interfaz: cuestionario, inicio, rutina/biblioteca, progreso, perfil y modales
 js/workout.js         Modo entrenamiento con temporizadores
 ```
 
