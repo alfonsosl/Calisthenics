@@ -29,6 +29,27 @@ const Workout = (() => {
     } catch (e) { /* sin audio */ }
   }
   function buzz(p) { if (S().settings.vibrate && navigator.vibrate) try { navigator.vibrate(p); } catch (e) { /* noop */ } }
+  function speak(text) {
+    if (!text || !S().settings.voice) return;
+    try {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') return;
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(String(text));
+      u.lang = 'es-ES';
+      u.rate = 1.02;
+      const voices = typeof window.speechSynthesis.getVoices === 'function' ? window.speechSynthesis.getVoices() : [];
+      const esVoice = voices.find(v => /^es/i.test(v.lang));
+      if (esVoice) u.voice = esVoice;
+      window.speechSynthesis.speak(u);
+    } catch (e) { /* síntesis de voz no disponible */ }
+  }
+  function stopVoice() {
+    try {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window && typeof window.speechSynthesis.cancel === 'function') {
+        window.speechSynthesis.cancel();
+      }
+    } catch (e) { /* noop */ }
+  }
   async function keepAwake() {
     try { if ('wakeLock' in navigator && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } } catch (e) { /* no soportado */ }
   }
@@ -73,20 +94,39 @@ const Workout = (() => {
   async function start(dayIndex, customDay = null) {
     const st = S();
     if (st.active && !(await App.ask('Ya tienes una sesión a medias. ¿Empezar una nueva y descartar la anterior?', 'Empezar nueva', true))) { resume(); return; }
-    const planDay = st.plan && st.plan.days ? st.plan.days[dayIndex] : null;
+    const isQuick = dayIndex < 0;
+    const planDay = (!isQuick && st.plan && st.plan.days) ? st.plan.days[dayIndex] : null;
     const day = customDay || planDay;
     if (!day) return;
     const planTarget = planDay ? (planDay.targetMinutes || Planner.getDayTargetMin(st.profile, planDay.weekday)) : null;
-    const targetMinutes = day.targetMinutes || Planner.getDayTargetMin(st.profile, day.weekday);
+    const targetMinutes = day.targetMinutes || (day.weekday != null ? Planner.getDayTargetMin(st.profile, day.weekday) : (st.profile?.minutes || 45));
     const light = !!day.light;
-    const adapted = light || (planTarget != null && targetMinutes !== planTarget);
-    W = { dayIndex, day: JSON.parse(JSON.stringify(day)), targetMinutes, light, adapted, steps: buildSteps(day), i: 0, startedAt: Date.now(), results: {}, timer: null, finDone: false, feeling: 0, notes: '', inputs: {} };
+    const noEquip = !!day.noEquip;
+    const adapted = isQuick ? false : (light || noEquip || (planTarget != null && targetMinutes !== planTarget));
+    W = {
+      dayIndex,
+      day: JSON.parse(JSON.stringify(day)),
+      targetMinutes,
+      light,
+      noEquip,
+      quickId: day.quickId || null,
+      adapted,
+      steps: buildSteps(day),
+      i: 0,
+      startedAt: Date.now(),
+      results: {},
+      timer: null,
+      finDone: false,
+      feeling: 0,
+      notes: '',
+      inputs: {},
+    };
     st.active = W; Store.save();
-    open();
+    open(true);
   }
-  function resume() { W = S().active; if (!W) return; open(); }
+  function resume() { W = S().active; if (!W) return; open(false); }
 
-  function open() {
+  function open(isNew = false) {
     let el = document.getElementById('workout');
     if (!el) { el = document.createElement('div'); el.id = 'workout'; document.body.appendChild(el); }
     el.classList.remove('hidden');
@@ -94,12 +134,13 @@ const Workout = (() => {
     document.body.style.overflow = 'hidden';
     try { history.pushState({ workout: 1 }, ''); } catch (e) { /* noop */ }
     keepAwake();
-    enterStep(false);
+    enterStep(false, isNew);
     clearInterval(tickId);
     tickId = setInterval(tick, 250);
   }
   function close() {
     clearInterval(tickId); tickId = null;
+    stopVoice();
     const el = document.getElementById('workout');
     if (el) { el.innerHTML = ''; el.classList.add('hidden'); }
     document.documentElement.style.overflow = '';
@@ -115,7 +156,22 @@ const Workout = (() => {
   const cur = () => W.steps[W.i];
   const timed = st => ['warm', 'cool', 'rest', 'int', 'irest', 'switch'].includes(st.k);
 
-  function enterStep(fresh = true) {
+  function announceStep(st) {
+    if (!st) return;
+    if (st.k === 'warm' && MOBILITY[st.id]) speak('Calentamiento: ' + MOBILITY[st.id].n);
+    else if (st.k === 'cool' && MOBILITY[st.id]) speak('Estiramiento: ' + MOBILITY[st.id].n);
+    else if (st.k === 'set') {
+      const it = W.day.items[st.ii];
+      const ex = it && EX[it.exId];
+      if (!ex) return;
+      if (st.side === 2) speak('Cambia de lado: ' + ex.n);
+      else speak(ex.n + ', ' + U.targetText(it, ex));
+    } else if (st.k === 'rest') speak('Descanso, ' + st.secs + ' segundos');
+    else if (st.k === 'int' && EX[st.id]) speak('¡Ya! ' + EX[st.id].n);
+    else if (st.k === 'summary') speak('Sesión terminada. ¡Buen trabajo!');
+  }
+
+  function enterStep(fresh = true, announce = fresh) {
     const st = cur();
     lastBeep = null;
     if (fresh || !W.timer) {
@@ -125,6 +181,7 @@ const Workout = (() => {
     if (st.k === 'int' && W.i > 0) W.finDone = true;
     save();
     render();
+    if (announce) announceStep(st);
   }
   function next() {
     if (W.i < W.steps.length - 1) { W.i++; enterStep(); }
@@ -164,7 +221,7 @@ const Workout = (() => {
       const n = el.querySelector('#prep-num');
       if (n) n.textContent = Math.max(0, left);
       if (left !== lastBeep && left > 0 && left <= 3) { lastBeep = left; beep(660); }
-      if (left <= 0) { beep(1100, 250); buzz(150); W.timer = { mode: 'hold', start: Date.now() }; save(); render(); }
+      if (left <= 0) { beep(1100, 250); buzz(150); speak('¡Ya!'); W.timer = { mode: 'hold', start: Date.now() }; save(); render(); }
       return;
     }
     if (!t || !timed(st) || t.paused != null) return;
@@ -216,17 +273,24 @@ const Workout = (() => {
   }
   function adaptedBadge() {
     const st = S();
+    if (W.dayIndex < 0) {
+      const targetMin = W.targetMinutes || (W.day && W.day.targetMinutes) || 0;
+      const lbl = W.day && W.day.mobility ? 'Movilidad exprés' : 'Sesión rápida';
+      return `<div style="margin:-6px 0 8px"><span class="badge acc">${esc(lbl)}${targetMin ? ` · ${targetMin} min` : ''} · Sin material</span></div>`;
+    }
     const planDay = st.plan && st.plan.days ? st.plan.days[W.dayIndex] : null;
     const planMin = planDay ? (planDay.targetMinutes || Planner.getDayTargetMin(st.profile, planDay.weekday)) : null;
     const targetMin = W.targetMinutes || (W.day && W.day.targetMinutes) || planMin;
     const isLight = !!(W.light || (W.day && W.day.light));
-    const isAdapted = isLight || !!W.adapted || (planMin != null && targetMin != null && targetMin !== planMin);
+    const isNoEq = !!(W.noEquip || (W.day && W.day.noEquip));
+    const isAdapted = isLight || isNoEq || !!W.adapted || (planMin != null && targetMin != null && targetMin !== planMin);
     if (!isAdapted || targetMin == null) return '';
-    return `<div style="margin:-6px 0 8px"><span class="badge acc">Sesión adaptada · ${targetMin} min${isLight ? ' suave' : ''}</span></div>`;
+    return `<div style="margin:-6px 0 8px"><span class="badge acc">Sesión adaptada · ${targetMin} min${isLight ? ' suave' : ''}${isNoEq ? ' · Sin material' : ''}</span></div>`;
   }
   function header(title) {
-    const pct = W.i / (W.steps.length - 1) * 100;
-    return `<div class="wo-top"><button class="icon-btn" data-wo="exit" aria-label="Salir">✕</button><div class="ttl"><b>${esc(W.day.name)}</b><span class="small muted">${title}</span></div><span class="clock" id="wo-clock">${U.fmt((Date.now() - W.startedAt) / 1000)}</span></div><div class="wo-prog"><div style="width:${pct}%"></div></div>${adaptedBadge()}`;
+    const pct = W.steps.length > 1 ? W.i / (W.steps.length - 1) * 100 : 100;
+    const voiceOn = !!S().settings.voice;
+    return `<div class="wo-top"><button class="icon-btn" data-wo="exit" aria-label="Salir">✕</button><div class="ttl"><b>${esc(W.day.name)}</b><span class="small muted">${title}</span></div><button class="icon-btn wo-voice-btn ${voiceOn ? 'on' : ''}" data-wo="toggle-voice" aria-label="Activar o silenciar guía por voz" aria-pressed="${voiceOn}">${voiceOn ? '🔊' : '🔇'}</button><span class="clock" id="wo-clock">${U.fmt((Date.now() - W.startedAt) / 1000)}</span></div><div class="wo-prog"><div style="width:${pct}%"></div></div>${adaptedBadge()}`;
   }
   function setDots(it, s) {
     return `<div class="sets-dots">${Array.from({ length: it.sets }, (_, k) => `<i class="${k < s ? 'done' : k === s ? 'cur' : ''}"></i>`).join('')}</div>`;
@@ -278,7 +342,7 @@ const Workout = (() => {
       ? `${mainCue ? `<p class="wo-safe"><b>Clave:</b> ${esc(mainCue)}</p>` : ''}<details class="wo-tips"><summary>📋 Ver técnica completa (${ex.cues.length} claves y seguridad)</summary><div class="wo-keys">${App.keyList(ex.cues)}</div>${safeListHtml}</details>`
       : (safeListHtml ? `<details class="wo-tips"><summary>📋 Ver seguridad</summary>${safeListHtml}</details>` : '');
     const head = `${header(`Ejercicio ${st.ii + 1}/${W.day.items.length}`)}<div class="wo-body">
-      <div class="phase">${it.role === 'skill' ? 'Habilidad' : 'Serie'} ${st.s + 1} de ${it.sets}${side}</div>
+      <div class="row between" style="align-items:center"><div class="phase" style="margin:0">${it.role === 'skill' ? 'Habilidad' : 'Serie'} ${st.s + 1} de ${it.sets}${side}</div><button class="link small" data-wo="swap-live">🔄 Cambiar</button></div>
       <h2 class="wo-name">${esc(ex.n)}</h2>
       <div class="target">Objetivo: <b>${U.targetText(it, ex)}</b></div>
       ${setDots(it, st.s)}
@@ -300,11 +364,11 @@ const Workout = (() => {
         <details><summary>Registrar manualmente</summary>
           <div class="stepper"><button data-wo="dec" aria-label="Menos">−</button><div class="val"><span id="val">${v}</span><span class="unit">segundos</span></div><button data-wo="inc" aria-label="Más">+</button></div>
           <button class="btn block" data-wo="done">Guardar ${'serie'}</button></details>
-        <button class="btn ghost block sm" data-wo="skipset">Saltar serie</button></div></div>`;
+        <div class="row" style="justify-content:space-between;gap:8px"><button class="btn ghost sm grow" data-wo="add-set">+1 serie</button><button class="btn ghost sm grow" data-wo="skipset">Saltar serie</button></div></div></div>`;
     }
     const v = defaultVal(it, st.s);
     return head + `<div class="stepper"><button data-wo="dec" aria-label="Menos">−</button><div class="val"><span id="val">${v}</span><span class="unit">${ex.uni ? 'reps por lado' : 'repeticiones'}</span></div><button data-wo="inc" aria-label="Más">+</button></div>
-      <div class="wo-actions"><button class="btn primary lg block" data-wo="done">✓ Serie completada</button><button class="btn ghost block sm" data-wo="skipset">Saltar serie</button></div></div>`;
+      <div class="wo-actions"><button class="btn primary lg block" data-wo="done">✓ Serie completada</button><div class="row" style="justify-content:space-between;gap:8px"><button class="btn ghost sm grow" data-wo="add-set">+1 serie</button><button class="btn ghost sm grow" data-wo="skipset">Saltar serie</button></div></div></div>`;
   }
 
   function viewRest(st, label = 'Descanso') {
@@ -333,7 +397,9 @@ const Workout = (() => {
     const day = W.day;
     return {
       id: U.uid(), date: W.startedAt, end: Date.now(), dayIndex: W.dayIndex, dayName: day.name,
-      targetMinutes: W.targetMinutes || day.targetMinutes || Planner.getDayTargetMin(S().profile, day.weekday),
+      quickId: day.quickId || W.quickId || null,
+      noEquip: !!(W.noEquip || day.noEquip),
+      targetMinutes: W.targetMinutes || day.targetMinutes || (day.weekday != null ? Planner.getDayTargetMin(S().profile, day.weekday) : (S().profile?.minutes || 45)),
       light: !!(W.light || day.light),
       duration: Math.round((Date.now() - W.startedAt) / 1000),
       entries: day.items.map((it, ii) => ({ exId: it.exId, target: it.target, sets: (W.results[ii] || []).filter(Boolean) })),
@@ -354,15 +420,26 @@ const Workout = (() => {
       const prev = Planner.entriesFor(st.sessions, e.exId).reduce((m, h) => Math.max(m, ...h.sets.filter(x => x.done).map(Planner.setVal)), 0);
       if (best > 0 && prev > 0 && best > prev) prs.push(`${EX[e.exId].n}: ${best}${EX[e.exId].type === 'time' ? ' s' : ' reps'}`);
     }
-    // Vista previa de la progresión (sin aplicar)
-    const planCopy = JSON.parse(JSON.stringify(st.plan));
-    const changes = Planner.applyProgress(planCopy, ses, st.profile, st.sessions, false);
+    // Vista previa de la progresión (solo para días de rutina, sin aplicar)
+    let changes = [];
+    if (W.dayIndex >= 0 && st.plan) {
+      const planCopy = JSON.parse(JSON.stringify(st.plan));
+      changes = Planner.applyProgress(planCopy, ses, st.profile, st.sessions, false);
+    }
+    const isMobOnly = !!(W.day.mobility || W.day.items.length === 0);
+    const progHtml = changes.length
+      ? `<div class="card tight"><b>Progresión</b><p class="small muted" style="margin:2px 0 8px">${st.settings.auto ? 'Se aplicará al guardar:' : 'Sugerencias (progresión automática desactivada):'}</p>${changes.map(App.changeHtml).join('')}</div>`
+      : (isMobOnly
+        ? '<p class="small muted center">Buen trabajo de movilidad y recuperación: suma a tu constancia semanal.</p>'
+        : (W.dayIndex < 0
+          ? '<p class="small muted center">Sesión rápida completada: suma a tu racha y minutos semanales sin alterar tu rutina.</p>'
+          : '<p class="small muted center">Sigue con las mismas variantes: intenta sumar una repetición por serie la próxima vez.</p>'));
     const faces = ['😫', '😓', '🙂', '😀', '🤩'];
     return `${header('Resumen')}<div class="wo-body">
       <div class="center" style="font-size:48px;margin-top:6px">🎉</div><h2 class="center">¡Sesión terminada!</h2>
       <div class="stats"><div class="stat"><b>${U.fmt(ses.duration)}</b><span>Duración</span></div><div class="stat"><b>${done}</b><span>Series</span></div><div class="stat"><b>${reps || holds + 's'}</b><span>${reps ? 'Repeticiones' : 'En tensión'}</span></div></div>
       ${prs.length ? `<div class="card tight"><b class="pr">🏆 Nuevos récords</b><div class="small">${prs.map(esc).join('<br>')}</div></div>` : ''}
-      ${changes.length ? `<div class="card tight"><b>Progresión</b><p class="small muted" style="margin:2px 0 8px">${st.settings.auto ? 'Se aplicará al guardar:' : 'Sugerencias (progresión automática desactivada):'}</p>${changes.map(App.changeHtml).join('')}</div>` : '<p class="small muted center">Sigue con las mismas variantes: intenta sumar una repetición por serie la próxima vez.</p>'}
+      ${progHtml}
       <label class="field"><span>¿Qué tal ha ido?</span></label>
       <div class="feel">${faces.map((f, k) => `<button class="${W.feeling === k + 1 ? 'on' : ''}" data-wo="feel" data-v="${k + 1}">${f}</button>`).join('')}</div>
       <label class="field" style="margin-top:14px"><span>Notas (opcional)</span><textarea id="wo-notes" placeholder="Molestias, sensaciones, ajustes...">${esc(W.notes)}</textarea></label>
@@ -401,6 +478,78 @@ const Workout = (() => {
     try { history.pushState({ workout: 1 }, ''); } catch (e) { /* noop */ }
   }
 
+  /* ---------- Cambio de ejercicio al vuelo ---------- */
+  function swapCandidates(ex, p) {
+    const allowedFam = Planner.family(ex.fam, p).filter(e => e.id !== ex.id);
+    const chosen = new Map();
+    const add = (e, tag) => { if (e && !chosen.has(e.id)) chosen.set(e.id, { ex: e, tag }); };
+
+    // Más fácil: el permitido más cercano por debajo
+    const easierList = allowedFam.filter(e => e.lvl < ex.lvl);
+    const easier = easierList.length ? easierList[easierList.length - 1] : null;
+    add(easier, 'Más fácil');
+
+    // Sin material: si el actual usa equipo
+    const curNeedsEq = !!(ex.eq && ex.eq.length);
+    if (curNeedsEq) {
+      const noEqAllowed = allowedFam.filter(e => !(e.eq && e.eq.length));
+      let bestNoEq = null;
+      if (noEqAllowed.length) {
+        bestNoEq = noEqAllowed.slice().sort((a, b) => Math.abs(a.lvl - ex.lvl) - Math.abs(b.lvl - ex.lvl) || a.lvl - b.lvl)[0];
+      } else if ((p.equipment || []).length > 0) {
+        const noEqLimOnly = Planner.family(ex.fam, { ...p, equipment: [] }).filter(e => e.id !== ex.id);
+        if (noEqLimOnly.length) {
+          bestNoEq = noEqLimOnly.slice().sort((a, b) => Math.abs(a.lvl - ex.lvl) - Math.abs(b.lvl - ex.lvl) || a.lvl - b.lvl)[0];
+        }
+      }
+      if (bestNoEq) {
+        if (chosen.has(bestNoEq.id)) chosen.get(bestNoEq.id).tag = 'Más fácil · Sin material';
+        else add(bestNoEq, 'Sin material');
+      }
+    }
+
+    // Más difícil: el permitido más cercano por encima
+    const harder = allowedFam.find(e => e.lvl > ex.lvl) || null;
+    add(harder, 'Más difícil');
+
+    // Otras opciones permitidas de la misma familia (máx. 8 en total)
+    const rest = allowedFam
+      .filter(e => !chosen.has(e.id))
+      .sort((a, b) => Math.abs(a.lvl - ex.lvl) - Math.abs(b.lvl - ex.lvl) || a.lvl - b.lvl);
+    for (const e of rest) {
+      if (chosen.size >= 8) break;
+      add(e, '');
+    }
+
+    return [...chosen.values()];
+  }
+
+  function openSwapSheet() {
+    const st = cur();
+    const it = W.day.items[st.ii];
+    const ex = it && EX[it.exId];
+    if (!ex) return;
+    const cands = swapCandidates(ex, S().profile);
+    const canPerm = W.dayIndex >= 0 && !!(S().plan && S().plan.days && S().plan.days[W.dayIndex]);
+    const listHtml = cands.length
+      ? `<div class="list ladder">${cands.map(c => {
+        const noEq = !(c.ex.eq && c.ex.eq.length);
+        return `<div class="li" style="align-items:flex-start">
+          <div class="thumb">${Fig.svg(c.ex.id)}</div>
+          <div class="grow" style="min-width:0">
+            <b>${esc(c.ex.n)}</b>
+            <div class="meta">Nivel ${c.ex.lvl}${noEq ? ' · Sin material' : ''}${c.tag ? ` <span class="badge acc" style="margin-left:4px">${esc(c.tag)}</span>` : ''}</div>
+            <div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap">
+              <button class="btn sm primary" data-wo="apply-swap" data-id="${esc(c.ex.id)}" data-perm="0">Solo hoy</button>
+              ${canPerm ? `<button class="btn sm ghost" data-wo="apply-swap" data-id="${esc(c.ex.id)}" data-perm="1">En mi rutina</button>` : ''}
+            </div>
+          </div>
+        </div>`;
+      }).join('')}</div>`
+      : '<p class="muted small">No hay otras alternativas compatibles con tus limitaciones y material para este ejercicio.</p>';
+    App.openSheet(`<div class="sheet-head"><div><h2 style="margin-bottom:2px">Cambiar ejercicio</h2><div class="small muted">${esc(ex.n)} · ${esc(FAMILIES[ex.fam]?.name || ex.fam)}</div></div><button class="icon-btn" data-act="close" aria-label="Cerrar">✕</button></div>${listHtml}`, 'swap-live');
+  }
+
   /* ---------- Acciones ---------- */
   const act = {
     exit: () => exitSheet(),
@@ -419,6 +568,96 @@ const Workout = (() => {
       while (j < W.steps.length - 1 && W.steps[j].k === k) j++;
       W.i = j;
       enterStep();
+    },
+    'toggle-voice': () => {
+      const st = S();
+      st.settings.voice = !st.settings.voice;
+      Store.save();
+      if (st.settings.voice) speak('Voz activada');
+      else stopVoice();
+      render();
+    },
+    'swap-live': () => openSwapSheet(),
+    'apply-swap': el => {
+      const st = cur();
+      const oldIt = W.day.items[st.ii];
+      const newId = el.dataset.id;
+      const perm = el.dataset.perm === '1';
+      const newEx = EX[newId];
+      if (!oldIt || !newEx || newEx.id === oldIt.exId) return;
+      const profile = S().profile;
+      const newIt = { ...Planner.prescribe(newEx, profile, oldIt.role), sets: oldIt.sets };
+      W.day.items[st.ii] = newIt;
+
+      let firstCurSetIdx = W.steps.findIndex(x => x.ii === st.ii && x.s === st.s && x.k === 'set');
+      if (firstCurSetIdx < 0) firstCurSetIdx = W.i;
+      let lastExStepIdx = firstCurSetIdx;
+      for (let j = firstCurSetIdx; j < W.steps.length; j++) {
+        const sObj = W.steps[j];
+        if (sObj.ii === st.ii && (sObj.k === 'set' || sObj.k === 'switch' || sObj.k === 'rest')) lastExStepIdx = j;
+        else break;
+      }
+      const tailStep = W.steps[lastExStepIdx];
+      const hasTrailingRest = tailStep && tailStep.k === 'rest' && tailStep.ii === st.ii && tailStep.s === oldIt.sets - 1;
+
+      const rebuilt = [];
+      for (let s = st.s; s < newIt.sets; s++) {
+        if (newEx.type === 'time' && newEx.uni) {
+          rebuilt.push({ k: 'set', ii: st.ii, s, side: 1 });
+          rebuilt.push({ k: 'switch', ii: st.ii, s, secs: 5 });
+          rebuilt.push({ k: 'set', ii: st.ii, s, side: 2 });
+        } else {
+          rebuilt.push({ k: 'set', ii: st.ii, s });
+        }
+        const isLastSet = s === newIt.sets - 1;
+        if (!isLastSet || hasTrailingRest) rebuilt.push({ k: 'rest', secs: newIt.rest, ii: st.ii, s });
+      }
+      W.steps.splice(firstCurSetIdx, lastExStepIdx - firstCurSetIdx + 1, ...rebuilt);
+      W.i = firstCurSetIdx;
+      W.timer = null;
+      lastBeep = null;
+
+      if (W.results[st.ii]) {
+        const curDone = !!(W.results[st.ii][st.s] && W.results[st.ii][st.s].done);
+        const kept = W.results[st.ii].slice(0, curDone ? st.s + 1 : st.s);
+        if (kept.some(Boolean)) W.results[st.ii] = kept;
+        else delete W.results[st.ii];
+      }
+
+      if (perm && W.dayIndex >= 0 && S().plan && S().plan.days && S().plan.days[W.dayIndex]) {
+        Planner.swapExercise(S().plan, W.dayIndex, st.ii, newId, profile);
+      }
+
+      App.closeSheet(true);
+      save();
+      render();
+      App.toast('Ejercicio cambiado');
+    },
+    'add-set': () => {
+      const st = cur();
+      const it = W.day.items[st.ii];
+      const ex = it && EX[it.exId];
+      if (!it || !ex) return;
+      const oldSets = it.sets;
+      it.sets++;
+      let lastSetIdx = -1;
+      for (let j = W.steps.length - 1; j >= 0; j--) {
+        if (W.steps[j].k === 'set' && W.steps[j].ii === st.ii) { lastSetIdx = j; break; }
+      }
+      if (lastSetIdx >= 0) {
+        const insert = [{ k: 'rest', secs: it.rest, ii: st.ii, s: oldSets - 1 }];
+        if (ex.type === 'time' && ex.uni) {
+          insert.push({ k: 'set', ii: st.ii, s: oldSets, side: 1 });
+          insert.push({ k: 'switch', ii: st.ii, s: oldSets, secs: 5 });
+          insert.push({ k: 'set', ii: st.ii, s: oldSets, side: 2 });
+        } else {
+          insert.push({ k: 'set', ii: st.ii, s: oldSets });
+        }
+        W.steps.splice(lastSetIdx + 1, 0, ...insert);
+      }
+      save();
+      render();
+      App.toast('Serie añadida');
     },
     pause: () => {
       const t = W.timer;
@@ -441,10 +680,15 @@ const Workout = (() => {
       if (ta) W.notes = ta.value;
       const st = S();
       const ses = buildSession();
-      if (!ses.entries.some(e => e.sets.some(x => x.done)) && !(await App.ask('No has registrado ninguna serie. ¿Guardar igualmente?', 'Guardar'))) return;
+      const isMobOnly = !!(W.day.mobility || W.day.items.length === 0);
+      if (!isMobOnly && !ses.entries.some(e => e.sets.some(x => x.done)) && !(await App.ask('No has registrado ninguna serie. ¿Guardar igualmente?', 'Guardar'))) return;
       st.sessions.push(ses);
-      ses.changes = Planner.applyProgress(st.plan, ses, st.profile, st.sessions, st.settings.auto);
-      if (st.todayAdapt && st.todayAdapt.dateKey === todayDateKey()) st.todayAdapt = null;
+      if (W.dayIndex >= 0 && st.plan) {
+        ses.changes = Planner.applyProgress(st.plan, ses, st.profile, st.sessions, st.settings.auto);
+        if (st.todayAdapt && st.todayAdapt.dateKey === todayDateKey()) st.todayAdapt = null;
+      } else {
+        ses.changes = [];
+      }
       st.active = null;
       Store.save();
       close();

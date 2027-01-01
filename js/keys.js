@@ -42,6 +42,9 @@ const KEYS = {
   wall_hspu: { c: [['head', 'La cabeza forma un triángulo con las manos'], ['el', 'Codos hacia delante'], ['ha-toe', 'Cuerpo alineado']], s: ['Nunca golpees el suelo con la cabeza: si no puedes frenar, vuelve a la versión parcial.'] },
   deficit_hspu: { c: [['head', 'La cabeza baja por debajo de las manos'], ['el', 'Codos controlados'], ['ha', 'Apoyos firmes y estables']], s: ['Solo con un dominio total de la versión normal.'] },
   handstand: { c: [['ha-toe', 'Línea recta de manos a pies'], ['sh', 'Hombros empujando hacia arriba'], ['ha', 'Corrige el equilibrio con los dedos']], s: ['Aprende a salir girando a un lado (media rueda) antes de practicar sin pared.'] },
+  wall_pike_hold: { c: [['sh', 'Empuja el suelo alejando hombros de las orejas'], ['hip', 'Cadera alta formando una V invertida'], ['el', 'Brazos estirados sin doblar los codos']], s: ['Dobla un poco las rodillas si los isquiotibiales tiran demasiado.'] },
+  dolphin_pushup: { c: [['el', 'Antebrazos firmes y paralelos al suelo'], ['sh', 'Desplaza los hombros hacia delante y vuelve atrás'], ['core', 'Abdomen activo para no hundir la cadera']], s: ['Para si notas pellizco en la parte delantera del hombro.'] },
+  hindu_pushup: { c: [['chest', 'Pecho rozando el suelo entre las manos'], ['el', 'Codos controlados cerca del cuerpo'], ['lowback', 'No dejes caer la zona lumbar de golpe']], s: ['Reduce el rango si notas molestia en hombros o lumbar.', 'Respira al pasar de la pica a la extensión.'] },
 
   /* Fondos */
   bench_dip_bent: { c: [['back', 'Espalda rozando la silla'], ['el', 'Codos hacia atrás, máximo 90°'], ['sh', 'Hombros abajo, lejos de las orejas']], s: ['Silla estable contra la pared.', 'Si notas el hombro delante, reduce el rango.'] },
@@ -50,6 +53,9 @@ const KEYS = {
   dip: { c: [['el', 'Hombro a la altura del codo abajo'], ['sh', 'Hombros abajo, pecho abierto'], ['back', 'Ligera inclinación hacia delante']], s: ['Evita bajar en exceso si tienes historial de hombro.'] },
   ring_dip: { c: [['ha', 'Anillas pegadas al cuerpo'], ['el', 'Codos hacia atrás'], ['sh', 'Hombros estables y abajo']], s: ['Domina antes el soporte en anillas 30 s.'] },
   weighted_dip: { c: [['el', 'Mismo rango que sin peso'], ['sh', 'Hombros abajo'], ['back', 'Mochila pegada a la espalda']], s: ['Sube el peso poco a poco (2-5 kg).'] },
+  crab_dip: { c: [['el', 'Dobla los codos hacia atrás, no hacia fuera'], ['sh', 'Hombros lejos de las orejas y pecho abierto'], ['hip', 'Cadera cerca de las manos durante el recorrido']], s: ['Si molestan las muñecas, gira ligeramente los dedos hacia fuera o apoya los puños.'] },
+  floor_triceps_ext: { c: [['el', 'Codos paralelos rozando el suelo al bajar'], ['toe-head', 'Cuerpo recto sin hundir la cadera'], ['ha', 'Empuja fuerte con toda la palma']], s: ['Mantén una esterilla o superficie acolchada bajo los codos.', 'Para si notas molestia en el tendón del codo.'] },
+  tiger_bend_pushup: { c: [['el', 'Baja ambos codos a la vez con control'], ['ha', 'Antebrazos alineados mirando al frente'], ['core', 'Abdomen firme para no perder la línea']], s: ['Usa esterilla para proteger los codos; nunca te dejes caer de golpe.', 'Domina primero la extensión de tríceps en suelo.'] },
 
   /* Tracción vertical */
   prone_pulldown: { c: [['el', 'Codos hacia las costillas'], ['back', 'Junta las escápulas al final'], ['head', 'Mira al suelo, cuello largo']], s: ['Eleva el pecho poco: no fuerces la zona lumbar.'] },
@@ -64,6 +70,10 @@ const KEYS = {
   archer_pullup: { c: [['el', 'Solo tira un brazo; el otro asiste'], ['sh', 'Hombros abajo'], ['core', 'Cuerpo sin girar']], s: ['Exigente para el codo: progresa despacio.'] },
   weighted_pullup: { c: [['el', 'Mismo recorrido completo'], ['back', 'Mochila pegada'], ['sh', 'Hombros activos']], s: ['Añade peso en pasos pequeños.'] },
   muscle_up: { c: [['hip', 'Tira hacia la cadera, no hacia la barbilla'], ['chest', 'Pecho por encima de la barra'], ['el', 'Los dos codos pasan a la vez']], s: ['Requiere 10+ dominadas y 15+ fondos. Practica la transición en barra baja.'] },
+  prone_swimmer: { c: [['ha', 'Manos siempre despegadas del suelo'], ['sh', 'Hombros abajo al llevar los brazos atrás'], ['head', 'Mira al suelo con el cuello neutro']], s: ['Eleva poco el pecho para no sobrecargar la zona lumbar.'] },
+  sliding_floor_pulldown: { c: [['el', 'Tira llevando los codos hacia las costillas'], ['back', 'Activa los dorsales desde el inicio del tirón'], ['head', 'Cuello largo mirando ligeramente al suelo']], s: ['Usa un suelo liso sin obstáculos para no trabar la toalla o los calcetines.', 'Aprieta glúteos para proteger la zona lumbar.'] },
+  iso_towel_pull: { c: [['back', 'Espalda neutra y firme durante toda la contracción'], ['el', 'Codos tirando hacia atrás y arriba'], ['ft', 'Pies pisando firme el centro de la toalla']], s: ['Usa una toalla gruesa y sin costuras débiles para que no se rompa.', 'Aumenta la fuerza de forma gradual durante los primeros 2 segundos.'] },
+  single_arm_floor_pulldown: { c: [['el', 'Codo de trabajo pegado al costado'], ['hip', 'Cadera alineada sin girar al tirar'], ['ha2', 'Mano libre solo de apoyo suave']], s: ['Asegúrate de que el suelo está despejado antes de deslizar.', 'No tires con fuerza hasta dominar la versión a dos manos.'] },
 
   /* Tracción horizontal */
   door_row: { c: [['ft-head', 'Cuerpo recto inclinado hacia atrás'], ['el', 'Codos pegados al cuerpo'], ['back', 'Junta las escápulas']], s: ['Puerta cerrada y con el pestillo; tira hacia el lado que la cierra.'] },
@@ -74,6 +84,13 @@ const KEYS = {
   australian_row_elevated: { c: [['ft-head', 'Cuerpo totalmente horizontal'], ['chest', 'Pecho a la barra'], ['core', 'Abdomen firme']], s: ['Pies bien apoyados en una superficie estable.'] },
   archer_row: { c: [['el', 'Solo tira un brazo'], ['ft-head', 'Cadera sin rotar'], ['back', 'Escápula del brazo que trabaja hacia atrás']], s: ['Progresa desde el remo normal con pies elevados.'] },
   tuck_front_lever_row: { c: [['back', 'Espalda horizontal'], ['el', 'Brazos casi estirados al inicio'], ['kn', 'Rodillas pegadas al pecho']], s: ['Solo si aguantas 15 s de front lever agrupado.'] },
+  prone_ytw: { c: [['back', 'Junta las escápulas al elevar cada letra'], ['ha', 'Pulgares apuntando arriba en todo el recorrido'], ['head', 'Frente cerca del suelo, cuello neutro']], s: ['Evita arquear la lumbar: el movimiento nace en hombros y espalda alta.'] },
+  reverse_snow_angel: { c: [['el', 'Brazos estirados en todo el arco'], ['back', 'Escápulas juntas al acercar manos a la cadera'], ['head', 'Cuello largo mirando al suelo']], s: ['Despega poco el pecho del suelo si sientes tensión lumbar.'] },
+  back_widow: { c: [['el', 'Empuja fuerte con los codos contra el suelo'], ['back', 'Junta las escápulas para despegar la espalda alta'], ['head', 'Barbilla neutra sin tirar del cuello']], s: ['Pon una esterilla bajo los codos para evitar rozaduras o molestias.', 'No subas impulsándote con la cadera.'] },
+  door_sheet_row: { c: [['ft-head', 'Cuerpo recto de talones a cabeza'], ['el', 'Codos hacia atrás cerca del tronco'], ['back', 'Junta las escápulas al llegar arriba']], s: ['Haz un nudo grande y tira SIEMPRE hacia el lado donde la puerta cierra contra el marco.', 'Prueba la sujeción con cuidado antes de inclinarte.'] },
+  towel_floor_row: { c: [['el', 'Codos pegados a los costados al tirar'], ['toe-head', 'Cuerpo alineado y glúteos firmes'], ['chest', 'Desliza el pecho con control hacia las manos']], s: ['Despeja la zona lisa del suelo y evita empujarte con los pies.', 'Vuelve despacio sin soltar la tensión escapular.'] },
+  single_arm_back_widow: { c: [['el', 'Empuja únicamente con el codo de apoyo'], ['ha2', 'Brazo libre despegado sin ayudar'], ['chest', 'Pecho firme sin girar hacia un lado']], s: ['Usa una superficie acolchada bajo el codo de trabajo.', 'No intentes la versión unilateral antes de dominar 12+ repeticiones normales.'] },
+  door_sheet_one_arm: { c: [['ft-head', 'Cuerpo recto y sin rotar el tronco'], ['el', 'Codo de trabajo tirando hacia las costillas'], ['ft2', 'Pies abiertos y firmes para no girar']], s: ['Comprueba el nudo en el marco antes de cada serie y tira hacia el lado que cierra la puerta.', 'Cambia de lado en cada serie para equilibrar el agarre.'] },
 
   /* Sentadilla */
   chair_squat: { c: [['glute', 'Cadera atrás hasta rozar la silla'], ['kn', 'Rodillas en la línea de los pies'], ['back', 'Espalda neutra, pecho alto']], s: ['No te dejes caer en la silla: rózala y sube.'] },
@@ -94,6 +111,10 @@ const KEYS = {
   single_leg_hip_thrust: { c: [['sh', 'Espalda alta apoyada en el borde'], ['glute', 'Bloquea con el glúteo arriba'], ['head', 'Mentón ligeramente al pecho']], s: ['Sofá o banco que no se deslice.'] },
   nordic_negative: { c: [['kn-head', 'Recto de rodillas a cabeza'], ['ha', 'Manos listas para frenar'], ['ft', 'Talones bien sujetos']], s: ['Cojín bajo las rodillas y bajada lo más lenta posible.'] },
   nordic_curl: { c: [['kn-head', 'Cadera extendida, cuerpo recto'], ['ft', 'Talones bien anclados'], ['kn', 'Rodillas protegidas con cojín']], s: ['Muy exigente para el femoral: haz pocas repeticiones al principio.'] },
+  glute_bridge_march: { c: [['hip', 'Cadera alta y nivelada al despegar el pie'], ['ft', 'Empuja fuerte con el talón de apoyo'], ['kn2', 'Eleva la rodilla con control sin balancear']], s: ['Si sientes la zona lumbar, baja un poco la altura y aprieta más los glúteos.'] },
+  hamstring_walkout: { c: [['glute', 'Mantén la cadera elevada durante toda la caminata'], ['ft', 'Pasos cortos y lentos con los talones'], ['core', 'Abdomen firme para no arquear la lumbar']], s: ['Si aparece calambre en el femoral, acerca los pies y descansa unos segundos.'] },
+  sliding_leg_curl: { c: [['ft', 'Talones deslizando con control sobre suelo liso'], ['kn-sh', 'Cadera alta formando línea al recoger'], ['glute', 'Aprieta glúteos en la parte alta']], s: ['Controla la fase de extensión lenta para proteger el tendón femoral.', 'Empieza con poco rango si sientes demasiada tensión atrás.'] },
+  sl_sliding_leg_curl: { c: [['ft', 'Desliza el talón de trabajo sin soltar la tensión'], ['hip', 'Pelvis nivelada sin inclinarse'], ['kn2', 'Pierna libre estirada y quieta en el aire']], s: ['Movimiento muy exigente: domina antes el curl a dos piernas.', 'Para si notas tirón agudo en el isquiotibial.'] },
   calf_raise: { c: [['ft', 'Sube lo más alto posible'], ['toe-head', 'Cuerpo erguido'], ['kn', 'Rodillas estiradas sin bloquear']], s: ['Pausa arriba y baja lento.'] },
   sl_calf_raise: { c: [['ft', 'Baja el talón por debajo del escalón'], ['ha', 'Apóyate para el equilibrio'], ['kn', 'Rodilla estirada']], s: ['Escalón estable y sin bordes resbaladizos.'] },
 
@@ -113,6 +134,8 @@ const KEYS = {
   superman: { c: [['head', 'Mira al suelo'], ['glute', 'Aprieta glúteos'], ['lowback', 'Eleva poco y sin dolor']], s: ['Si molesta la lumbar, levanta solo brazos o solo piernas.'] },
   side_plank: { c: [['ft-head', 'Cuerpo recto de pies a cabeza'], ['el', 'Codo bajo el hombro'], ['hip', 'Cadera alta']], s: ['Rodillas en el suelo para la versión fácil.'] },
   arch_hold: { c: [['ha-toe', 'Brazos y piernas estirados'], ['glute', 'Glúteos apretados'], ['head', 'Cuello neutro']], s: ['Sin dolor lumbar; si aparece, reduce la altura.'] },
+  side_plank_star: { c: [['ft-head', 'Cuerpo recto de pie a cabeza'], ['ha', 'Mano de apoyo firme bajo el hombro'], ['kn2', 'Pierna superior elevada sin girar la pelvis']], s: ['Si molesta la muñeca o el hombro, apóyate sobre el antebrazo.', 'Empieza con intervalos cortos de 10-15 segundos por lado.'] },
+  floor_wiper: { c: [['sh', 'Hombros y brazos pegados al suelo todo el giro'], ['kn', 'Piernas juntas y estiradas durante el arco'], ['lowback', 'Controla la zona lumbar sin despegarla de golpe']], s: ['Reduce la amplitud del giro si se despega el hombro contrario.', 'No dejes caer las piernas con inercia.'] },
 
   /* Habilidades */
   crow: { c: [['kn', 'Rodillas apoyadas en los brazos'], ['head', 'Mira al frente, no a los pies'], ['ha', 'Dedos abiertos y activos']], s: ['Cojín delante por si caes.'] },
