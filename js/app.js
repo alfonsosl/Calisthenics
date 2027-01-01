@@ -14,7 +14,7 @@ const Store = (() => {
       days: {},
     },
     todayAdapt: null,
-    settings: { sound: true, vibrate: true, auto: true, prep: 5, theme: 'auto', hideInstall: false },
+    settings: { sound: true, vibrate: true, auto: true, voice: false, prep: 5, theme: 'auto', hideInstall: false },
     active: null,
   });
 
@@ -23,6 +23,9 @@ const Store = (() => {
     const obj = raw && typeof raw === 'object' ? raw : {};
     const out = { ...base, ...obj };
     out.settings = { ...base.settings, ...(obj.settings || {}) };
+    out.todayAdapt = obj.todayAdapt && typeof obj.todayAdapt === 'object'
+      ? { ...obj.todayAdapt, light: !!obj.todayAdapt.light, noEquip: !!obj.todayAdapt.noEquip }
+      : null;
     out.wellness = {
       ...base.wellness,
       ...(obj.wellness || {}),
@@ -95,7 +98,9 @@ const App = (() => {
     libFam: 'all',
     libLvl: 'all',
     libMine: true,
+    libNoEq: false,
     progEx: null,
+    progNoEq: false,
     openDay: null,
     sheet: null,
   };
@@ -140,7 +145,7 @@ const App = (() => {
     const baseTarget = baseDay.targetMinutes || Planner.getDayTargetMin(st.profile, baseDay.weekday);
     const adapt = getTodayAdapt(di);
     const day = adapt
-      ? Planner.adaptDayForToday(baseDay, adapt.minutes, st.profile, st.plan.levels, { light: !!adapt.light })
+      ? Planner.adaptDayForToday(baseDay, adapt.minutes, st.profile, st.plan.levels, { light: !!adapt.light, noEquip: !!adapt.noEquip })
       : baseDay;
     const activeTarget = adapt ? adapt.minutes : baseTarget;
     return { day, baseDay, adapt, baseTarget, activeTarget, estMin: Planner.estimateMin(day) };
@@ -198,6 +203,24 @@ const App = (() => {
   }
   function safeList(items) {
     return items && items.length ? `<div class="safe"><b>Para no lesionarte</b><ul>${items.map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>` : '';
+  }
+  function sameEq(a, b) {
+    const sa = new Set(Array.isArray(a) ? a : []);
+    const sb = new Set(Array.isArray(b) ? b : []);
+    if (sa.size !== sb.size) return false;
+    for (const x of sa) if (!sb.has(x)) return false;
+    return true;
+  }
+  function renderPresetGrid(curEq, act) {
+    const presets = typeof EQUIPMENT_PRESETS !== 'undefined' ? EQUIPMENT_PRESETS : [];
+    return `<div class="preset-grid" role="group" aria-label="Perfiles rápidos de material">${presets.map(pr => {
+      const on = sameEq(curEq, pr.eq);
+      return `<button class="preset-btn ${on ? 'on' : ''}" data-act="${act}" data-id="${esc(pr.id)}" aria-pressed="${on}">
+        <span class="ico" aria-hidden="true">${pr.icon}</span>
+        <span class="grow"><b>${esc(pr.name)}</b><span class="tiny muted">${esc(pr.sub)}</span></span>
+        <span class="check" aria-hidden="true">${on ? '✓' : ''}</span>
+      </button>`;
+    }).join('')}</div>`;
   }
   function mobRow(id, kind) {
     const m = MOBILITY[id];
@@ -366,7 +389,7 @@ const App = (() => {
     days: [0, 2, 4],
     minutes: 45,
     dayMinutes: {},
-    equipment: ['chair', 'door'],
+    equipment: [],
     limits: [],
     dietPref: 'omnivora',
     mealsPerDay: 4,
@@ -594,6 +617,8 @@ const App = (() => {
         <div class="chips" style="margin-bottom:14px">${[7, 7.5, 8, 8.5, 9].map(h => chip('sleepTarget', String(h), `${h} h`, false, true)).join('')}</div>
         <label class="field"><span>Hora habitual de despertar</span><input type="time" data-bind="wakeTime" value="${esc(ob.wakeTime || '07:30')}"></label>
         <div class="small muted" style="font-weight:650;margin:14px 0 6px">Material disponible</div>
+        ${renderPresetGrid(ob.equipment, 'ob-preset')}
+        <div class="tiny muted" style="font-weight:650;margin:10px 0 6px">Ajuste fino (opcional)</div>
         <div class="chips" style="margin-bottom:14px">${EQUIPMENT.map(e => chip('equipment', e.id, `${e.icon} ${e.name.split(' (')[0]}`, true)).join('')}</div>
         <div class="small muted" style="font-weight:650;margin-bottom:6px">Lesiones o molestias (opcional)</div>
         <div class="chips" style="margin-bottom:8px">${LIMITS_OPTS.map(([id, ico, label]) => chip('limits', id, `${ico} ${label}`, true)).join('')}</div>
@@ -711,7 +736,11 @@ const App = (() => {
     const di = plan.days.findIndex(d => d.weekday === today);
     const doneToday = st.sessions.find(s => U.dayStart(s.date) === U.dayStart(Date.now()));
     const quickMins = [15, 20, 30, 45, 60];
-    let hero = '';
+    const quickList = typeof Planner.QUICK_WORKOUTS !== 'undefined' ? Planner.QUICK_WORKOUTS : [];
+    const restQuickIds = ['movilidad_express', 'core_acero', 'espalda_postura'];
+    const restQuicks = restQuickIds.map(id => quickList.find(q => q.id === id)).filter(Boolean);
+    const hasEquip = (p.equipment || []).length > 0;
+    const isRestDay = !st.active && !doneToday && di < 0;
 
     if (st.active) {
       const activeName = st.active.day?.name || plan.days[st.active.dayIndex]?.name || 'Sesión';
@@ -724,10 +753,14 @@ const App = (() => {
       const warmMin = Planner.mobMin(d.warmup);
       const coolMin = Planner.mobMin(d.cooldown);
       const mainMin = Math.max(1, info.estMin - warmMin - coolMin);
+      const badges = [
+        info.adapt?.light ? '<span class="adapted-badge">Suave</span>' : '',
+        info.adapt?.noEquip ? '<span class="adapted-badge noeq">Sin material</span>' : '',
+      ].filter(Boolean).join('');
       hero = `<div class="card hero">
-        <div class="row between" style="margin-bottom:4px">
+        <div class="row between wrap" style="gap:6px;margin-bottom:4px">
           <div class="phase" style="margin:0">${info.adapt ? 'Hoy · sesión adaptada' : 'Hoy toca'}</div>
-          ${info.adapt?.light ? '<span class="adapted-badge">Suave</span>' : ''}
+          ${badges ? `<div class="row wrap" style="gap:6px">${badges}</div>` : ''}
         </div>
         <h2>${esc(d.name)}</h2>
         <p class="muted small">~${info.estMin} min reales${info.adapt ? ` · habitual ${info.baseTarget} min` : ''}</p>
@@ -739,8 +772,11 @@ const App = (() => {
         <div class="tiny muted" style="font-weight:650;margin-bottom:5px">Tiempo disponible hoy</div>
         <div class="time-pills" role="group" aria-label="Duración para hoy">
           ${quickMins.map(m => `<button class="time-pill ${info.activeTarget === m ? 'on' : ''}" data-act="today-min" data-d="${di}" data-m="${m}" aria-pressed="${info.activeTarget === m}">${m}'</button>`).join('')}
-          <button class="time-pill ${!quickMins.includes(info.activeTarget) || info.adapt?.light ? 'on' : ''}" data-act="today-time-sheet" data-d="${di}" aria-label="Ajustar tiempo exacto y modo suave">${ICO.gear}</button>
+          <button class="time-pill ${!quickMins.includes(info.activeTarget) || info.adapt?.light || info.adapt?.noEquip ? 'on' : ''}" data-act="today-time-sheet" data-d="${di}" aria-label="Ajustar tiempo exacto, modo suave y sin material">${ICO.gear}</button>
         </div>
+        ${hasEquip ? `<div class="chip-row" style="margin-bottom:12px">
+          <button class="chip ${info.adapt?.noEquip ? 'on' : ''}" data-act="toggle-noeq" data-d="${di}" aria-pressed="${!!info.adapt?.noEquip}">🏠 Sin material hoy</button>
+        </div>` : ''}
         <div class="row wrap" style="gap:6px;margin-bottom:14px">${d.items.map(it => `<span class="badge">${esc(EX[it.exId]?.n || it.exId)}</span>`).join('')}</div>
         <button class="btn primary lg block" data-act="start-today" data-d="${di}">▶ Empezar entrenamiento</button>
         <div class="center" style="margin-top:6px"><button class="link" data-act="move-day" data-d="${di}">Mover a otro día</button></div>
@@ -759,6 +795,20 @@ const App = (() => {
       </div>`;
     }
 
+    const quickBlock = isRestDay
+      ? `<div class="section-title row between"><span>Sesiones rápidas · 0 material</span><button class="link small" data-act="open-quick">Ver todas (${quickList.length})</button></div>
+         <div class="quick-grid">${restQuicks.map(q => `<button class="quick-card" data-act="start-quick" data-id="${esc(q.id)}">
+           <div class="quick-head">
+             <span class="quick-ico" aria-hidden="true">${q.icon}</span>
+             <span class="grow"><b>${esc(q.n)}</b><span class="quick-meta">${q.mins} min · ${esc(q.tag)}</span></span>
+             <span class="quick-play" aria-hidden="true">▶</span>
+           </div>
+         </button>`).join('')}</div>`
+      : `<button class="card tight row between quick-banner" data-act="open-quick">
+           <span class="grow small"><b>⚡ Sesiones rápidas sin material</b><span class="tiny muted" style="display:block">De 8 a 15 min · movilidad, core, postura o HIIT</span></span>
+           <span class="quick-link">Ver ${quickList.length} ›</span>
+         </button>`;
+
     const s = stats();
     const recos = Planner.recommendations(p, plan, st.sessions, st.wellness);
     const lastChanges = (st.sessions[st.sessions.length - 1]?.changes || []).filter(c => !c.applied);
@@ -768,6 +818,7 @@ const App = (() => {
       <div class="top"><div><div class="small muted">${new Date().toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' })}</div><h1>${hello}${p.name ? ', ' + esc(p.name) : ''}</h1></div></div>
       ${hero}
       ${Wellness.renderRecoveryBanner(di >= 0, !!doneToday)}
+      ${quickBlock}
       <div class="card tight">${weekStrip()}</div>
       ${Wellness.renderHomeCard()}
       ${showInstall ? '<div class="card tight row"><div class="grow small"><b>Instálala en tu móvil</b><div class="muted">Icono propio y uso sin conexión.</div></div><button class="btn sm primary" data-act="go-install">Cómo</button><button class="icon-btn" data-act="hide-install" aria-label="Ocultar aviso">✕</button></div>' : ''}
@@ -814,6 +865,24 @@ const App = (() => {
     openSheet(renderPickDayHtml(), 'pick-day');
   }
 
+  function openQuickWorkoutsSheet() {
+    const list = typeof Planner.QUICK_WORKOUTS !== 'undefined' ? Planner.QUICK_WORKOUTS : [];
+    const html = `
+      <div class="sheet-head"><div><h2 style="margin-bottom:2px">Sesiones rápidas</h2><div class="small muted">100% sin material · listas en 1 toque</div></div><button class="icon-btn" data-act="close" aria-label="Cerrar">✕</button></div>
+      <div class="quick-grid">${list.map(q => `<div class="quick-card sheet-mode">
+        <div class="quick-head">
+          <span class="quick-ico" aria-hidden="true">${q.icon}</span>
+          <div class="grow">
+            <b>${esc(q.n)}</b>
+            <div class="quick-tags"><span class="badge acc">0 material</span> <span class="badge">${q.mins} min</span> <span class="badge sleep">${esc(q.tag)}</span></div>
+          </div>
+        </div>
+        <p class="small muted" style="margin:6px 0 10px">${esc(q.desc)}</p>
+        <button class="btn primary sm block" data-act="start-quick" data-id="${esc(q.id)}">▶ Empezar (${q.mins} min)</button>
+      </div>`).join('')}</div>`;
+    openSheet(html, 'quick');
+  }
+
   /* ================= RUTINA Y BIBLIOTECA ================= */
   function levelBars(L) {
     const fams = ['push_h', 'push_v', 'dips', 'pull_v', 'pull_h', 'squat', 'hinge', 'core_a'];
@@ -834,6 +903,7 @@ const App = (() => {
     let list = EXERCISES.slice();
     if (ui.libFam !== 'all') list = list.filter(e => e.fam === ui.libFam);
     if (ui.libLvl !== 'all') list = list.filter(e => LEVEL_NAMES(e.lvl) === ui.libLvl);
+    if (ui.libNoEq) list = list.filter(e => !(e.eq && e.eq.length));
     if (ui.libMine) list = list.filter(e => Planner.hasEq(e, p.equipment));
     if (q) {
       list = list.filter(e => {
@@ -848,9 +918,12 @@ const App = (() => {
 
   function renderLibraryRows(list) {
     if (!list.length) {
-      return '<div class="li" style="flex-direction:column;align-items:flex-start;cursor:default"><span class="muted small">No hay ejercicios con estos filtros.</span><button class="btn sm ghost" data-act="lib-reset">Limpiar filtros</button></div>';
+      return '<div class="li" style="flex-direction:column;align-items:flex-start;gap:8px;cursor:default"><span class="muted small">No hay ejercicios con estos filtros.</span><button class="btn sm ghost" data-act="lib-reset">Limpiar filtros</button></div>';
     }
-    return list.map(e => `<button class="li" data-act="ex" data-id="${e.id}"><div class="thumb">${Fig.svg(e.id)}</div><div class="grow"><b>${esc(e.n)}</b><div class="meta">${FAMILIES[e.fam].name}</div><span class="badge ${U.lvlCls(e.lvl)}">Nv ${e.lvl}</span></div><span class="chev">›</span></button>`).join('');
+    return list.map(e => {
+      const noEq = (e.eq || []).length === 0;
+      return `<button class="li" data-act="ex" data-id="${e.id}"><div class="thumb">${Fig.svg(e.id)}</div><div class="grow"><b>${esc(e.n)}</b><div class="meta">${FAMILIES[e.fam].name}</div><div class="row wrap" style="gap:4px;margin-top:3px"><span class="badge ${U.lvlCls(e.lvl)}">Nv ${e.lvl}</span>${noEq ? '<span class="badge acc">Sin material</span>' : ''}</div></div><span class="chev">›</span></button>`;
+    }).join('');
   }
 
   function updateLibraryDom() {
@@ -887,8 +960,11 @@ const App = (() => {
         </div>
         <div class="chips" style="margin-bottom:8px">${c('libFam', 'all', 'Todos')}${Object.entries(FAMILIES).map(([k, f]) => c('libFam', k, f.short)).join('')}</div>
         <div class="chips" style="margin-bottom:8px">${c('libLvl', 'all', 'Todos los niveles')}${['Principiante', 'Intermedio', 'Avanzado'].map(l => c('libLvl', l, l)).join('')}</div>
-        <div class="row between" style="margin:6px 0 12px">
-          <button class="chip ${ui.libMine ? 'on' : ''}" data-act="lib-mine">Solo con mi material</button>
+        <div class="row between wrap" style="gap:8px;margin:6px 0 12px">
+          <div class="chip-row">
+            <button class="chip ${ui.libNoEq ? 'on' : ''}" data-act="lib-noeq" aria-pressed="${ui.libNoEq}">✨ Sin material</button>
+            <button class="chip ${ui.libMine ? 'on' : ''}" data-act="lib-mine" aria-pressed="${ui.libMine}">🎒 Solo con mi material</button>
+          </div>
           <span class="tiny muted" id="lib-count">Mostrando ${list.length} de ${EXERCISES.length} ejercicios</span>
         </div>
         <div class="list" id="lib-list">${renderLibraryRows(list)}</div>`;
@@ -896,6 +972,7 @@ const App = (() => {
 
     const today = U.todayIdx();
     const byDay = new Map(plan.days.map(d => [d.weekday, d]));
+    const quickCount = (typeof Planner.QUICK_WORKOUTS !== 'undefined' ? Planner.QUICK_WORKOUTS.length : 6);
     return `
       <div class="top"><div><div class="small muted">${plan.days.length} días/semana · ${esc(Planner.GOALS[st.profile.goal].n)}</div><h1>Rutina</h1></div></div>
       ${seg}
@@ -910,6 +987,10 @@ const App = (() => {
         }).join('')}</div>
         <button class="btn ghost block sm" data-act="open-schedule">${ICO.edit} Editar días y tiempos</button>
       </div>
+      <button class="card tight row between quick-banner" data-act="open-quick">
+        <span class="grow small"><b>⚡ Sesiones rápidas sin material</b><span class="tiny muted" style="display:block">${quickCount} sesiones de 8 a 15 min sin tocar tu plan</span></span>
+        <span class="quick-link">Ver ${quickCount} ›</span>
+      </button>
       ${plan.days.map((d, i) => {
         const open = ui.openDay === i || (ui.openDay == null && d.weekday === today);
         const targetMin = d.targetMinutes || Planner.getDayTargetMin(st.profile, d.weekday);
@@ -917,7 +998,7 @@ const App = (() => {
         return `<div class="card tight">
           <button class="row between" style="width:100%;background:none;border:0;padding:4px;min-height:48px;cursor:pointer;text-align:left" data-act="toggle-day" data-d="${i}">
             <div class="grow">
-              <div class="small muted">${Planner.DAYS[d.weekday]}${d.weekday === today ? ' · <span class="badge sleep">Hoy</span>' : ''}${adapt ? ` <span class="adapted-badge">Hoy ${adapt.minutes}'${adapt.light ? ' suave' : ''}</span>` : ''}</div>
+              <div class="small muted">${Planner.DAYS[d.weekday]}${d.weekday === today ? ' · <span class="badge sleep">Hoy</span>' : ''}${adapt ? ` <span class="adapted-badge">Hoy ${adapt.minutes}'${adapt.light ? ' suave' : ''}${adapt.noEquip ? ' sin mat.' : ''}</span>` : ''}</div>
               <h3 style="margin:2px 0">${esc(d.name)}</h3>
               <div class="small muted">${d.items.length} ejercicios · ~${Planner.estimateMin(d)} min</div>
             </div>
@@ -953,13 +1034,15 @@ const App = (() => {
     const hist = Planner.entriesFor(st.sessions, id);
     const best = hist.reduce((m, e) => Math.max(m, ...e.sets.filter(x => x.done).map(Planner.setVal)), 0);
     const eqNames = (ex.eq || []).map(r => r.split('|').map(x => EQUIPMENT.find(e => e.id === x)?.name.split(' (')[0]).join(' o ')).join(' + ') || 'Sin material';
+    const isNoEq = (ex.eq || []).length === 0;
     const item = ctx ? st.plan.days[ctx.di]?.items[ctx.ii] : null;
     const html = `
-      <div class="sheet-head"><div><h2 style="margin-bottom:4px">${esc(ex.n)}</h2><span class="badge ${U.lvlCls(ex.lvl)}">Nivel ${ex.lvl} · ${LEVEL_NAMES(ex.lvl)}</span> <span class="badge">${FAMILIES[ex.fam].name}</span></div><button class="icon-btn" data-act="close" aria-label="Cerrar">✕</button></div>
+      <div class="sheet-head"><div><h2 style="margin-bottom:4px">${esc(ex.n)}</h2><div class="row wrap" style="gap:4px"><span class="badge ${U.lvlCls(ex.lvl)}">Nivel ${ex.lvl} · ${LEVEL_NAMES(ex.lvl)}</span><span class="badge">${FAMILIES[ex.fam].name}</span>${isNoEq ? '<span class="badge acc">Sin material</span>' : ''}</div></div><button class="icon-btn" data-act="close" aria-label="Cerrar">✕</button></div>
       <div class="fig-hero">${Fig.svg(id, { animate: true, marks: cueMarks(ex.cues) })}<div class="tiny muted center">Los números señalan los puntos clave de la lista</div></div>
       ${item && item.exId === id ? `<div class="card tight row between"><span><b>${item.sets} × ${U.targetText(item, ex)}</b></span><span class="muted small">Descanso ${item.rest}s</span></div>` : ''}
       <p>${esc(ex.desc)}</p>
       <p class="small"><b>Músculos:</b> <span class="muted">${esc(ex.musc)}</span><br><b>Material:</b> <span class="muted">${esc(eqNames)}</span></p>
+      ${ex.homeTip ? `<div class="home-tip"><b>💡 En casa sin material</b><p>${esc(ex.homeTip)}</p></div>` : ''}
       <h4>Postura correcta</h4>${keyList(ex.cues)}
       ${safeList(ex.safe)}
       <h4>Errores comunes</h4><ul class="cues bad">${ex.err.map(c => `<li>${esc(c)}</li>`).join('')}</ul>
@@ -967,9 +1050,10 @@ const App = (() => {
       <h4>Progresión (${FAMILIES[ex.fam].name})</h4>
       <div class="list ladder">${fam.map(e => {
         const ok = Planner.allowed(e, p);
+        const eNoEq = (e.eq || []).length === 0;
         const why = !Planner.hasEq(e, p.equipment) ? 'Falta material' : !ok ? 'No recomendado por tus limitaciones' : '';
         return `<div class="li ${e.id === id ? 'cur' : ''} ${ok ? '' : 'locked'}" data-act="ex" data-id="${e.id}" ${ctx ? `data-d="${ctx.di}" data-i="${ctx.ii}" data-preview="1"` : ''}>
-          <div class="thumb">${Fig.svg(e.id)}</div><div class="grow"><b>${esc(e.n)}</b><div class="meta">Nivel ${e.lvl}${why ? ' · ' + why : ''}</div></div>
+          <div class="thumb">${Fig.svg(e.id)}</div><div class="grow"><b>${esc(e.n)}</b><div class="meta">Nivel ${e.lvl}${eNoEq ? ' · Sin material' : ''}${why ? ' · ' + why : ''}</div></div>
           ${ctx && item && ok && e.id !== item.exId ? `<button class="btn sm primary" data-act="swap" data-id="${e.id}" data-d="${ctx.di}" data-i="${ctx.ii}">Usar</button>` : e.id === item?.exId ? '<span class="badge acc">Actual</span>' : ''}</div>`;
       }).join('')}</div>`;
     if (ui.sheet === 'ex') refreshSheet(html); else openSheet(html, 'ex');
@@ -1044,11 +1128,11 @@ const App = (() => {
     openSheet(renderScheduleSheetHtml(), 'schedule');
   }
 
-  function dayTimePreviewText(di, mins, light) {
+  function dayTimePreviewText(di, mins, light, noEquip) {
     const st = S();
     const baseDay = st.plan.days[di];
-    const adapted = Planner.adaptDayForToday(baseDay, mins, st.profile, st.plan.levels, { light: !!light });
-    return `~${Planner.estimateMin(adapted)} min reales · ${adapted.items.length} ejercicios${adapted.finisher ? ' + finisher' : ''}${light ? ' · sin finisher' : ''}`;
+    const adapted = Planner.adaptDayForToday(baseDay, mins, st.profile, st.plan.levels, { light: !!light, noEquip: !!noEquip });
+    return `~${Planner.estimateMin(adapted)} min reales · ${adapted.items.length} ejercicios${adapted.finisher ? ' + finisher' : ''}${light ? ' · sin finisher' : ''}${noEquip ? ' · sin material' : ''}`;
   }
 
   function renderTimeSheetHtml() {
@@ -1067,11 +1151,15 @@ const App = (() => {
       </div>
       <div class="range-wrap"><input type="range" min="10" max="90" step="5" value="${d.minutes}" data-act="ts-range" aria-label="Minutos objetivo"></div>
       ${isToday ? `<button class="toggle-row ${d.light ? 'on' : ''}" data-act="ts-light" aria-pressed="${d.light}">
-        <span class="grow"><b>Modo suave</b><span class="tiny muted" style="display:block">Menos series y sin finisher, ideal para recuperar</span></span>
+        <span class="grow"><b>Modo suave (menos series, sin finisher)</b><span class="tiny muted" style="display:block">Ideal para recuperar o entrenar con menos energía</span></span>
+        <span class="switch" aria-hidden="true"></span>
+      </button>
+      <button class="toggle-row ${d.noEquip ? 'on' : ''}" data-act="ts-noeq" aria-pressed="${d.noEquip}">
+        <span class="grow"><b>Entrenar sin material hoy</b><span class="tiny muted" style="display:block">Adapta los ejercicios a variantes sin equipo</span></span>
         <span class="switch" aria-hidden="true"></span>
       </button>` : ''}
       <div class="card tight" style="background:var(--bg2);margin:8px 0 16px" id="ts-preview">
-        <div class="small"><b>Vista previa:</b> ${dayTimePreviewText(d.di, d.minutes, isToday && d.light)}</div>
+        <div class="small"><b>Vista previa:</b> ${dayTimePreviewText(d.di, d.minutes, isToday && d.light, isToday && d.noEquip)}</div>
       </div>
       ${isToday
         ? `<div class="stack">
@@ -1090,6 +1178,7 @@ const App = (() => {
       di,
       minutes: clampMin(d.targetMinutes || Planner.getDayTargetMin(st.profile, d.weekday)),
       light: false,
+      noEquip: false,
     };
     openSheet(renderTimeSheetHtml(), 'time-sheet');
   }
@@ -1102,6 +1191,7 @@ const App = (() => {
       di,
       minutes: clampMin(info.activeTarget),
       light: !!info.adapt?.light,
+      noEquip: !!info.adapt?.noEquip,
     };
     openSheet(renderTimeSheetHtml(), 'time-sheet');
   }
@@ -1168,10 +1258,38 @@ const App = (() => {
     const hist = ui.progEx ? Planner.entriesFor(ss, ui.progEx) : [];
     const exP = ui.progEx ? EX[ui.progEx] : null;
     const body = st.body.slice().sort((a, b) => a.date - b.date);
+    const vol = Planner.weeklyVolume(st.plan, st.sessions);
+    const paths = Planner.progressionPaths(st.profile, st.plan, ui.progNoEq);
+    const stateMarks = { done: '✓', cur: '●', next: '→', locked: '·' };
     return `
       <div class="top"><h1>Progreso</h1></div>
       <div class="stats"><div class="stat"><b>${s.total}</b><span>Sesiones</span></div><div class="stat"><b>${s.minutes}</b><span>Minutos</span></div><div class="stat"><b>${s.reps}</b><span>Repeticiones</span></div></div>
       <div class="card"><h3>Sesiones por semana</h3>${barChart(weeks.map(w => w.v), weeks.map(w => w.l), st.plan.days.length)}<p class="tiny muted" style="margin:0">Línea discontinua: objetivo semanal (${st.plan.days.length})</p></div>
+      <div class="card">
+        <h3>Equilibrio muscular semanal</h3>
+        ${vol.groups.map(g => {
+          const pct = g.planned > 0 ? Math.min(100, Math.round(g.done / g.planned * 100)) : (g.done > 0 ? 100 : 0);
+          return `<div class="vol-row">
+            <div class="vol-head"><b>${esc(g.n)}</b><span class="tiny muted">${g.done}/${g.planned} series</span></div>
+            <div class="vol-bar" role="progressbar" aria-valuenow="${g.done}" aria-valuemin="0" aria-valuemax="${Math.max(g.planned, g.done, 1)}" aria-label="${esc(g.n)}"><div style="width:${pct}%;background:${g.color}"></div></div>
+          </div>`;
+        }).join('')}
+        <p class="vol-insight">${esc(vol.insight)}</p>
+      </div>
+      <div class="card prog-card">
+        <div class="row between wrap" style="gap:8px;margin-bottom:6px">
+          <h3 style="margin:0">Mapa de progresiones</h3>
+          <button class="chip sm-chip ${ui.progNoEq ? 'on' : ''}" data-act="prog-noeq" aria-pressed="${ui.progNoEq}">Solo sin material</button>
+        </div>
+        <div class="prog-legend tiny muted"><span>✓ Dominado</span><span>● Actual</span><span>→ Siguiente</span></div>
+        <div class="prog-map">${paths.map(path => `<div class="prog-row">
+          <div class="prog-head"><b>${esc(path.name)}</b><span class="badge">Nv ${path.curLvl}</span></div>
+          <div class="prog-nodes">${path.steps.length ? path.steps.map(step => `<button class="prog-node ${step.state}" data-act="ex" data-id="${esc(step.id)}" aria-label="${esc(step.n)}, nivel ${step.lvl}">
+            <span class="prog-node-top"><span class="prog-lvl">Nv ${step.lvl}</span><span aria-hidden="true">${stateMarks[step.state] || '·'}</span></span>
+            <span class="prog-node-name">${esc(step.n)}</span>
+          </button>`).join('') : '<span class="tiny muted">No hay variantes sin material disponibles con tus limitaciones.</span>'}</div>
+        </div>`).join('')}</div>
+      </div>
       <div class="card"><h3>Evolución por ejercicio</h3>
         ${exIds.length ? `<select data-act="prog-ex">${exIds.map(id => `<option value="${id}" ${id === ui.progEx ? 'selected' : ''}>${esc(EX[id].n)}</option>`).join('')}</select>
         <div style="margin-top:10px">${lineChart(hist.slice(-15).map(e => ({ l: new Date(e.date).getDate() + '/' + (new Date(e.date).getMonth() + 1), y: Math.max(...e.sets.filter(x => x.done).map(Planner.setVal)), y2: e.sets.reduce((a, x) => a + (x.done ? Planner.setVal(x) : 0), 0) })))}</div>
@@ -1244,7 +1362,9 @@ const App = (() => {
   function renderEquipmentSheetHtml() {
     const d = profileDraft;
     return `<div class="sheet-head"><h2>Material disponible</h2><button class="icon-btn" data-act="close" aria-label="Cerrar">✕</button></div>
-      <p class="small muted" style="margin-bottom:10px">Si algún ejercicio actual requiere material que quitas, se sustituirá manteniendo tus niveles.</p>
+      <p class="small muted" style="margin-bottom:10px">Elige un perfil rápido o afina cada elemento. Si quitas material necesario, tus ejercicios se adaptarán conservando el nivel.</p>
+      ${renderPresetGrid(d.equipment, 'prof-preset')}
+      <div class="tiny muted" style="font-weight:650;margin:12px 0 6px">Ajuste fino (opcional)</div>
       ${EQUIPMENT.map(e => {
         const on = d.equipment.includes(e.id);
         return `<button class="opt ${on ? 'on' : ''}" data-act="pd-tog" data-k="equipment" data-v="${e.id}"><span class="ico">${e.icon}</span><span class="grow"><b>${e.name}</b></span><span class="check">${on ? '✓' : ''}</span></button>`;
@@ -1287,7 +1407,7 @@ const App = (() => {
         ${row('open-schedule', 'Días y tiempos de entreno', daysSummary)}
         ${row('prof-diet', 'Comida y sueño', `${esc(diet.label)} · ${w.mealsPerDay} com. · ${w.sleepTarget} h`)}
         ${row('prof-goal', 'Objetivo', esc(Planner.GOALS[p.goal].n))}
-        ${row('prof-eq', 'Material', p.equipment.length ? p.equipment.length + ' elementos' : 'Ninguno')}
+        ${row('prof-eq', 'Material', p.equipment.length ? p.equipment.length + ' elementos' : 'Solo mi cuerpo (0 material)')}
         ${row('prof-lim', 'Limitaciones', p.limits.length ? p.limits.length + ' zonas' : 'Ninguna')}
       </div>
       <div class="list" style="margin-bottom:14px">
@@ -1298,6 +1418,7 @@ const App = (() => {
       ${tog('auto', 'Progresión automática', 'Sube o baja de variante según tus resultados')}
       ${tog('sound', 'Sonidos', 'Pitidos en la cuenta atrás')}
       ${tog('vibrate', 'Vibración', 'Al terminar descansos e intervalos')}
+      ${tog('voice', 'Guía por voz', 'Anuncia ejercicios y descansos en voz alta')}
       <label class="field"><span>Cuenta atrás antes de ejercicios por tiempo</span><select data-act="prep">${[3, 5, 10].map(v => `<option value="${v}" ${set.prep === v ? 'selected' : ''}>${v} segundos</option>`).join('')}</select></label>
       <label class="field"><span>Tema</span><select data-act="theme">${[['auto', 'Automático'], ['dark', 'Oscuro'], ['light', 'Claro']].map(([v, l]) => `<option value="${v}" ${set.theme === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <div class="section-title">Instalación</div>
@@ -1365,6 +1486,12 @@ const App = (() => {
       ob.tests[k] = el.dataset.v === 'null' ? null : +el.dataset.v;
       render();
     },
+    'ob-preset': el => {
+      const pr = (typeof EQUIPMENT_PRESETS !== 'undefined' ? EQUIPMENT_PRESETS : []).find(x => x.id === el.dataset.id);
+      if (!pr || !ob) return;
+      ob.equipment = pr.eq.slice();
+      render();
+    },
 
     // Inicio y sesiones
     'today-min': el => {
@@ -1373,10 +1500,40 @@ const App = (() => {
       const m = clampMin(el.dataset.m);
       const baseDay = st.plan.days[di];
       if (!baseDay) return;
+      const prev = getTodayAdapt(di);
+      const nextLight = !!prev?.light;
+      const nextNoEq = !!prev?.noEquip;
       const baseTarget = baseDay.targetMinutes || Planner.getDayTargetMin(st.profile, baseDay.weekday);
-      st.todayAdapt = m === baseTarget ? null : { dateKey: U.todayKey(), dayIndex: di, minutes: m, light: false };
+      st.todayAdapt = (m === baseTarget && !nextLight && !nextNoEq)
+        ? null
+        : { dateKey: U.todayKey(), dayIndex: di, minutes: m, light: nextLight, noEquip: nextNoEq };
       Store.save();
       render();
+    },
+    'toggle-noeq': el => {
+      const st = S();
+      const di = el.dataset.d != null ? +el.dataset.d : st.plan.days.findIndex(d => d.weekday === U.todayIdx());
+      const baseDay = st.plan.days[di];
+      if (!baseDay) return;
+      const baseTarget = baseDay.targetMinutes || Planner.getDayTargetMin(st.profile, baseDay.weekday);
+      const prev = getTodayAdapt(di);
+      const nextNoEq = !prev?.noEquip;
+      const nextLight = !!prev?.light;
+      const nextMin = prev ? clampMin(prev.minutes) : baseTarget;
+      st.todayAdapt = (nextMin === baseTarget && !nextLight && !nextNoEq)
+        ? null
+        : { dateKey: U.todayKey(), dayIndex: di, minutes: nextMin, light: nextLight, noEquip: nextNoEq };
+      Store.save();
+      render();
+      toast(nextNoEq ? 'Sesión de hoy adaptada sin material' : 'Material habitual restaurado para hoy');
+    },
+    'open-quick': openQuickWorkoutsSheet,
+    'start-quick': el => {
+      const st = S();
+      const qDay = Planner.buildQuickWorkout(el.dataset.id, st.profile, st.plan?.levels || null);
+      if (!qDay) return;
+      closeSheet(true);
+      Workout.start(-1, qDay);
     },
     'today-time-sheet': el => openTodayTimeSheet(+el.dataset.d),
     'day-time-sheet': el => openDayTimeSheet(+el.dataset.d),
@@ -1399,7 +1556,8 @@ const App = (() => {
       const today = U.todayIdx();
       const di = st.plan.days.findIndex(d => d.weekday === today);
       if (di >= 0) {
-        st.todayAdapt = { dateKey: U.todayKey(), dayIndex: di, minutes: 20, light: true };
+        const prev = getTodayAdapt(di);
+        st.todayAdapt = { dateKey: U.todayKey(), dayIndex: di, minutes: 20, light: true, noEquip: !!prev?.noEquip };
         Store.save();
         if (view !== 'home') go('home'); else render();
         toast('Sesión de hoy adaptada a 20 min suave');
@@ -1407,6 +1565,7 @@ const App = (() => {
         const mobIdx = st.plan.days.findIndex(d => d.mobility);
         const pickIdx = mobIdx >= 0 ? mobIdx : 0;
         const softDay = Planner.adaptDayForToday(st.plan.days[pickIdx], 20, st.profile, st.plan.levels, { light: true });
+        closeSheet(true);
         Workout.start(pickIdx, softDay);
       }
     },
@@ -1515,18 +1674,22 @@ const App = (() => {
       timeDraft.light = !timeDraft.light;
       refreshSheet(renderTimeSheetHtml());
     },
+    'ts-noeq': () => {
+      timeDraft.noEquip = !timeDraft.noEquip;
+      refreshSheet(renderTimeSheetHtml());
+    },
     'ts-save-today': () => {
       const st = S();
       const d = st.plan.days[timeDraft.di];
       if (!d) return;
       const baseTarget = d.targetMinutes || Planner.getDayTargetMin(st.profile, d.weekday);
-      st.todayAdapt = (timeDraft.minutes === baseTarget && !timeDraft.light)
+      st.todayAdapt = (timeDraft.minutes === baseTarget && !timeDraft.light && !timeDraft.noEquip)
         ? null
-        : { dateKey: U.todayKey(), dayIndex: timeDraft.di, minutes: timeDraft.minutes, light: !!timeDraft.light };
+        : { dateKey: U.todayKey(), dayIndex: timeDraft.di, minutes: timeDraft.minutes, light: !!timeDraft.light, noEquip: !!timeDraft.noEquip };
       Store.save();
       closeSheet();
       render();
-      toast(`Sesión de hoy ajustada a ${timeDraft.minutes} min${timeDraft.light ? ' suave' : ''}`);
+      toast(`Sesión de hoy ajustada a ${timeDraft.minutes} min${timeDraft.light ? ' suave' : ''}${timeDraft.noEquip ? ' sin material' : ''}`);
     },
     'ts-save-weekday': () => {
       const st = S();
@@ -1567,6 +1730,8 @@ const App = (() => {
     },
     lib: el => { ui[el.dataset.k] = el.dataset.v; render(); },
     'lib-mine': () => { ui.libMine = !ui.libMine; render(); },
+    'lib-noeq': () => { ui.libNoEq = !ui.libNoEq; render(); },
+    'prog-noeq': () => { ui.progNoEq = !ui.progNoEq; render(); },
     'lib-clear': () => {
       ui.libQuery = '';
       const inp = $('#lib-search');
@@ -1578,6 +1743,7 @@ const App = (() => {
       ui.libFam = 'all';
       ui.libLvl = 'all';
       ui.libMine = false;
+      ui.libNoEq = false;
       render();
     },
 
@@ -1624,6 +1790,12 @@ const App = (() => {
       render();
       toast('Objetivo actualizado');
     },
+    'prof-preset': el => {
+      const pr = (typeof EQUIPMENT_PRESETS !== 'undefined' ? EQUIPMENT_PRESETS : []).find(x => x.id === el.dataset.id);
+      if (!pr || !profileDraft) return;
+      profileDraft.equipment = pr.eq.slice();
+      refreshSheet(renderEquipmentSheetHtml());
+    },
     'pd-save-eq': () => {
       const st = S();
       st.profile.equipment = profileDraft.equipment.slice();
@@ -1631,6 +1803,8 @@ const App = (() => {
       if (changedPlan) {
         st.plan = Planner.generate(st.profile, st.plan);
         st.todayAdapt = null;
+      } else if (st.todayAdapt && !st.profile.equipment.length) {
+        st.todayAdapt.noEquip = false;
       }
       Store.save();
       closeSheet();
@@ -1751,7 +1925,7 @@ const App = (() => {
         if (mv) mv.textContent = `${timeDraft.minutes} min`;
         document.querySelectorAll('#ts-min-chips .chip').forEach(ch => ch.classList.toggle('on', +ch.dataset.m === timeDraft.minutes));
         const prev = $('#ts-preview');
-        if (prev) prev.innerHTML = `<div class="small"><b>Vista previa:</b> ${dayTimePreviewText(timeDraft.di, timeDraft.minutes, timeDraft.scope === 'today' && timeDraft.light)}</div>`;
+        if (prev) prev.innerHTML = `<div class="small"><b>Vista previa:</b> ${dayTimePreviewText(timeDraft.di, timeDraft.minutes, timeDraft.scope === 'today' && timeDraft.light, timeDraft.scope === 'today' && timeDraft.noEquip)}</div>`;
         return;
       }
 

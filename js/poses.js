@@ -82,6 +82,35 @@
     return { frames: [a, b], props: [floor, { k: 'box', x: -8, y: -12, w: 16, h: 12 }, { k: 'wall', x: Math.min(j.toe[0], j.toe2[0]) - 2, y2: -200 }], w: [2, 1] };
   })());
   def('handstand', (() => ({ frames: [hs({ t: 0, th: 180, sn: 180, fd: 270 }), hs({ t: 3, th: 177, sn: 177, fd: 267 })], props: [floor], dur: 3200 }))());
+  def('wall_pike_hold', (() => {
+    const mk = (t, legA) => ({ t, th: legA, sn: legA, fd: 25, ua: 0, fa: 0, an: ['toe', 0, 0] });
+    const tA = Fig.solve(t => mk(t, -26), 10, 90, j => Math.abs(j.sh[1] + 46));
+    const jA = J(mk(tA, -26));
+    const ikk = { ha: [jA.sh[0] + 6, 0, 1] };
+    return { frames: [{ ...mk(tA, -26), ik: ikk }, { ...mk(tA + 1.5, -25), ik: ikk }], props: [floor], dur: 3200 };
+  })());
+  def('dolphin_pushup', (() => {
+    const ex = 62, ey = -3;
+    const angTo = (a, b) => Math.atan2(b[0] - a[0], b[1] - a[1]) * 180 / Math.PI;
+    const solveFrame = (t, ua) => {
+      const sh = [ex - Math.sin(ua * Math.PI / 180) * 26, ey - Math.cos(ua * Math.PI / 180) * 26];
+      const hip = [sh[0] - Math.sin(t * Math.PI / 180) * 46, sh[1] - Math.cos(t * Math.PI / 180) * 46];
+      const legA = angTo(hip, [-8, -3]);
+      return { t, n: t + 4, ua, fa: 90, th: legA, sn: legA, fd: 45, an: ['el', ex, ey], ik: { ft: [-8, -3, -1] } };
+    };
+    const f1 = solveFrame(48, 22);
+    const f2 = solveFrame(76, -26);
+    return { frames: [f1, f2], props: [floor], dur: 2800 };
+  })());
+  def('hindu_pushup', (() => {
+    const hx = 91;
+    const ikk = { ha: [hx, 0, 1] };
+    const mk = (t, legA, n) => ({ t, n: n ?? t + 4, th: legA, sn: legA, fd: 15, ua: 0, fa: 0, an: ['toe', 0, 0], ik: ikk });
+    const f1 = mk(42, -26, 40);
+    const f2 = mk(84, -76, 94);
+    const f3 = mk(142, -86, 160);
+    return { frames: [f1, f2, f3], props: [floor], dur: 3800 };
+  })());
 
   /* ---------------- Fondos ---------------- */
   function benchDip(straight) {
@@ -107,6 +136,28 @@
   def('dip', pdip());
   def('ring_dip', pdip({ rings: true }));
   def('weighted_dip', pdip({ pack: true }));
+  def('crab_dip', (() => {
+    const ikk = { ha: [-18, 0, 1], ft: [56, 0, -1] };
+    const top = { t: -124, n: -134, ua: 0, fa: 0, th: 130, sn: 10, fd: 90, an: ['hip', 10, -22], ik: ikk };
+    const bot = { t: -140, n: -148, ua: 0, fa: 0, th: 130, sn: 10, fd: 90, an: ['hip', 4, -6], ik: ikk };
+    return { frames: [top, bot], props: [floor] };
+  })());
+  def('floor_triceps_ext', (() => {
+    const mk = a => ({ t: 90 + a, n: 90 + a, th: a - 90, sn: a - 90, fd: 12, ua: 0, fa: 90, an: ['toe', 0, 0] });
+    const aBot = Fig.solve(mk, 0, 40, j => Math.abs(j.el[1] + 3));
+    const jBot = J(mk(aBot));
+    const ha = [jBot.ha[0], 0, 1];
+    const aTop = Fig.solve(a => ({ ...mk(a), ik: { ha } }), aBot, 50, j => Math.abs(dist(j.sh, ha) - 49));
+    return { frames: [{ ...mk(aBot), ik: { ha } }, { ...mk(aTop), ik: { ha } }], props: [floor], dur: 2800 };
+  })());
+  def('tiger_bend_pushup', (() => {
+    const mk = t => ({ t, n: t + 4, th: -34, sn: -34, fd: 22, ua: 0, fa: 0, an: ['toe', 0, 0] });
+    const tTop = Fig.solve(mk, 20, 90, j => Math.abs(j.sh[1] + 49));
+    const jTop = J(mk(tTop));
+    const ha = [jTop.sh[0] + 10, 0, 1];
+    const tBot = Fig.solve(t => ({ ...mk(t), ik: { ha } }), 5, tTop, j => Math.abs(j.el[1] + 3));
+    return { frames: [{ ...mk(tTop), ik: { ha } }, { ...mk(tBot), ik: { ha } }], props: [floor], dur: 2800 };
+  })());
 
   /* ---------------- Tracción vertical ---------------- */
   const BY = -190;
@@ -138,6 +189,30 @@
       { t: 96, n: 100, ua: 103, fa: 103, th: -92, sn: -92, fd: -170, an: ['hip', 0, -6] },
       { t: 99, n: 104, ua: -10, fa: 80, th: -93, sn: -93, fd: -170, an: ['hip', 0, -6] },
     ], props: [floor],
+  });
+  def('prone_swimmer', {
+    frames: [
+      { t: 96, n: 98, ua: 108, fa: 108, ua2: 248, fa2: 248, th: -96, sn: -98, th2: -90, sn2: -90, fd: -175, fd2: -170, an: ['hip', 0, -6] },
+      { t: 97, n: 99, ua: 176, fa: 176, ua2: 180, fa2: 180, th: -93, sn: -94, th2: -93, sn2: -94, fd: -172, fd2: -172, an: ['hip', 0, -6] },
+      { t: 96, n: 98, ua: 248, fa: 248, ua2: 108, fa2: 108, th: -90, sn: -90, th2: -96, sn2: -98, fd: -170, fd2: -175, an: ['hip', 0, -6] },
+    ], props: [floor], dur: 3800,
+  });
+  def('sliding_floor_pulldown', {
+    frames: [
+      { t: 92, n: 94, ua: 90, fa: 90, th: -90, sn: -94, fd: -165, an: ['hip', -31.5, -7], ik: { ha: [64, -2, 1] } },
+      { t: 102, n: 108, ua: 90, fa: 90, th: -90, sn: -98, fd: -165, an: ['hip', 26, -7], ik: { ha: [64, -2, 1] } },
+    ], props: [floor], dur: 2800,
+  });
+  def('iso_towel_pull', (() => {
+    const f1 = { t: 140, n: 148, ua: 10, fa: 75, th: 36, sn: -18, fd: 90, an: ['ft', 0, 0], ik: { ha: [22, -62, 1] } };
+    const f2 = { t: 146, n: 152, ua: 10, fa: 75, th: 34, sn: -16, fd: 90, an: ['ft', 0, 0], ik: { ha: [21, -67, 1] } };
+    return { frames: [f1, f2], props: [floor, { k: 'band', from: [8, 0], to: 'ha' }, { k: 'arrow', x1: 38, y1: -56, x2: 38, y2: -80 }], dur: 2600 };
+  })());
+  def('single_arm_floor_pulldown', {
+    frames: [
+      { t: 92, n: 94, ua: 90, fa: 90, ua2: 96, fa2: 96, th: -90, sn: -94, fd: -165, an: ['hip', -31.5, -7], ik: { ha: [64, -2, 1] } },
+      { t: 102, n: 108, ua: 90, fa: 90, ua2: 88, fa2: 90, th: -90, sn: -98, fd: -165, an: ['hip', 26, -7], ik: { ha: [64, -2, 1] } },
+    ], props: [floor], dur: 2800,
   });
 
   /* ---------------- Tracción horizontal ---------------- */
@@ -177,6 +252,56 @@
   def('tuck_front_lever_row', (() => {
     const mk = (sx, sy) => ({ t: 90, n: 92, ua: 180, fa: 180, th: 140, sn: -70, fd: -160, an: ['sh', sx, sy], ik: { ha: [0, BY, -1] } });
     return { frames: [mk(-18, BY + 46), mk(-6, BY + 14)], props: barP };
+  })());
+  def('prone_ytw', {
+    frames: [
+      { t: 95, n: 97, ua: 108, fa: 108, ua2: 112, fa2: 112, th: -91, sn: -91, fd: -170, an: ['hip', 0, -6] },
+      { t: 97, n: 99, ua: 162, fa: 162, ua2: 148, fa2: 148, th: -91, sn: -91, fd: -170, an: ['hip', 0, -6] },
+      { t: 98, n: 100, ua: 225, fa: 120, ua2: 218, fa2: 128, th: -91, sn: -91, fd: -170, an: ['hip', 0, -6] },
+    ], props: [floor], dur: 4200,
+  });
+  def('reverse_snow_angel', {
+    frames: [
+      { t: 95, n: 97, ua: 108, fa: 108, ua2: 112, fa2: 112, th: -91, sn: -91, fd: -170, an: ['hip', 0, -6] },
+      { t: 97, n: 99, ua: 175, fa: 175, ua2: 168, fa2: 168, th: -91, sn: -91, fd: -170, an: ['hip', 0, -6] },
+      { t: 95, n: 97, ua: 252, fa: 252, ua2: 246, fa2: 246, th: -91, sn: -91, fd: -170, an: ['hip', 0, -6] },
+    ], props: [floor], dur: 3600,
+  });
+  def('back_widow', (() => {
+    const ikk = { ft: [56, -3, -1] };
+    return {
+      frames: [
+        { t: -93, n: -102, ua: 72, fa: 180, th: 140, sn: 14, fd: 90, an: ['hip', 0, -9], ik: ikk },
+        { t: -114, n: -118, ua: 28, fa: 178, th: 140, sn: 14, fd: 90, an: ['hip', 0, -9], ik: ikk },
+      ], props: [floor, { k: 'arrow', x1: -44, y1: -34, x2: -44, y2: -54 }], dur: 2600,
+    };
+  })());
+  def('door_sheet_row', (() => {
+    const anchor = [52, -168];
+    const f1 = { t: 216, n: 214, th: 36, sn: 36, fd: 90, ua: 90, fa: 90, an: ['ft', 42, 0], ik: { ha: [10, -125, 1] } };
+    const f2 = { t: 192, n: 192, th: 12, sn: 12, fd: 90, ua: 90, fa: 90, an: ['ft', 42, 0], ik: { ha: [32, -108, 1] } };
+    return { frames: [f1, f2], props: [floor, { k: 'door', x: 52, hy: -94 }, { k: 'band', from: anchor, to: 'ha' }] };
+  })());
+  def('towel_floor_row', {
+    frames: [
+      { t: 92, n: 98, ua: 92, fa: 92, th: -90, sn: -90, fd: -165, an: ['hip', -31, -7], ik: { ha: [64, -2, 1] } },
+      { t: 96, n: 102, ua: 92, fa: 92, th: -90, sn: -90, fd: -165, an: ['hip', 24, -7], ik: { ha: [64, -2, 1] } },
+    ], props: [floor], dur: 2800,
+  });
+  def('single_arm_back_widow', (() => {
+    const ikk = { ft: [56, -3, -1] };
+    return {
+      frames: [
+        { t: -93, n: -102, ua: 72, fa: 180, ua2: 118, fa2: 118, th: 140, sn: 14, fd: 90, an: ['hip', 0, -9], ik: ikk },
+        { t: -114, n: -118, ua: 28, fa: 178, ua2: 112, fa2: 112, th: 140, sn: 14, fd: 90, an: ['hip', 0, -9], ik: ikk },
+      ], props: [floor, { k: 'arrow', x1: -44, y1: -34, x2: -44, y2: -54 }], dur: 2600,
+    };
+  })());
+  def('door_sheet_one_arm', (() => {
+    const anchor = [52, -168];
+    const f1 = { t: 216, n: 214, th: 36, sn: 36, fd: 90, fd2: 90, ua: 90, fa: 90, ua2: 10, fa2: 20, an: ['ft', 42, 0], ik: { ha: [10, -125, 1], ft2: [30, 0, -1] } };
+    const f2 = { t: 192, n: 192, th: 12, sn: 12, fd: 90, fd2: 90, ua: 90, fa: 90, ua2: 0, fa2: 20, an: ['ft', 42, 0], ik: { ha: [32, -108, 1], ft2: [30, 0, -1] } };
+    return { frames: [f1, f2], props: [floor, { k: 'door', x: 52, hy: -94 }, { k: 'band', from: anchor, to: 'ha' }] };
   })());
 
   /* ---------------- Piernas: sentadilla ---------------- */
@@ -248,6 +373,34 @@
   }
   def('nordic_negative', nordic([3, 1]));
   def('nordic_curl', nordic([1.5, 1.5]));
+  def('glute_bridge_march', (() => {
+    const flat = { t: -90, n: -94, ua: 90, fa: 90, th: 140, sn: 14, fd: 90, an: ['sh', 0, -6] };
+    const jF = J(flat);
+    const ft = [jF.ft[0], -4, -1];
+    const base = { t: -66, n: -72, ua: 90, fa: 90, th: 140, sn: 14, fd: 90, an: ['sh', 0, -8] };
+    const ang = (a, b) => Math.atan2(b[0] - a[0], b[1] - a[1]) * 180 / Math.PI;
+    const jPlanted = J({ ...base, ik: { ft } });
+    const thP = ang(jPlanted.hip, jPlanted.kn);
+    const snP = ang(jPlanted.kn, jPlanted.ft);
+    return {
+      frames: [
+        { ...base, th2: thP, sn2: snP, fd2: 90, ik: { ft } },
+        { ...base, th2: 170, sn2: 88, fd2: 175, ik: { ft } },
+      ], props: [floor], dur: 2600,
+    };
+  })());
+  def('hamstring_walkout', (() => {
+    const mk = (t, fx) => ({ t, n: t - 6, ua: 90, fa: 90, th: 140, sn: 14, fd: 90, an: ['sh', 0, -8], ik: { ft: [fx, -3, -1] } });
+    return { frames: [mk(-66, 62), mk(-74, 84), mk(-81, 102)], props: [floor], dur: 3400 };
+  })());
+  def('sliding_leg_curl', (() => {
+    const mk = (t, fx) => ({ t, n: t - 6, ua: 90, fa: 90, th: 140, sn: 14, fd: 90, an: ['sh', 0, -8], ik: { ft: [fx, -3, -1] } });
+    return { frames: [mk(-84, 108), mk(-65, 62)], props: [floor], dur: 2800 };
+  })());
+  def('sl_sliding_leg_curl', (() => {
+    const mk = (t, fx) => ({ t, n: t - 6, ua: 90, fa: 90, th: 140, sn: 14, th2: 132, sn2: 132, fd: 90, fd2: 205, an: ['sh', 0, -8], ik: { ft: [fx, -3, -1] } });
+    return { frames: [mk(-84, 108), mk(-65, 62)], props: [floor], dur: 2800 };
+  })());
   def('calf_raise', { frames: [S({ an: ['toe', 8, 0], fd: 90 }), S({ an: ['toe', 8, 0], fd: 32 })], props: [floor] });
   def('sl_calf_raise', {
     frames: [S({ an: ['toe', 8, -16], fd: 112, th2: 0, sn2: -70, fd2: 30, ua: 30, fa: 70 }), S({ an: ['toe', 8, -16], fd: 32, th2: 0, sn2: -70, fd2: 30, ua: 30, fa: 70 })],
@@ -296,6 +449,18 @@
     const b = { ...a, ua: 100, fa: 100, th2: -94, sn2: -94, fd2: -100, ua2: 0, fa2: 0 };
     return { frames: [{ ...a, ua2: 0, fa2: 0, th2: 0, sn2: -90, fd2: -100 }, b], props: [floor] };
   })());
+  def('side_plank_star', (() => {
+    const mk = (a, lift) => ({ view: 'front', t: 90 + a, n: 90 + a, ua: 0, fa: 0, ua2: 180, fa2: 180, th: a - 90, sn: a - 90, th2: a - 90 - lift, sn2: a - 90 - lift, fd: a, fd2: a - lift, an: ['ft', 0, 0] });
+    const a = Fig.solve(v => mk(v, 0), 10, 50, j => Math.abs(j.ha[1] + 2));
+    return { frames: [mk(a, 6), mk(a, 38)], props: [floor], dur: 3000 };
+  })());
+  def('floor_wiper', {
+    frames: [
+      { t: -90, n: -94, ua: -90, fa: -90, ua2: 90, fa2: 90, th: -138, sn: -138, fd: -48, an: ['hip', 0, -6] },
+      { t: -90, n: -94, ua: -90, fa: -90, ua2: 90, fa2: 90, th: -180, sn: -180, fd: -90, an: ['hip', 0, -6] },
+      { t: -90, n: -94, ua: -90, fa: -90, ua2: 90, fa2: 90, th: -222, sn: -222, fd: -132, an: ['hip', 0, -6] },
+    ], props: [floor, { k: 'arrow', x1: -12, y1: -76, x2: -38, y2: -62 }, { k: 'arrow', x1: 12, y1: -76, x2: 38, y2: -62 }], dur: 3400,
+  });
 
   /* ---------------- Habilidades ---------------- */
   def('crow', { frames: [{ t: 80, n: 75, ua: 0, fa: 0, th: 52, sn: -125, fd: -170, an: ['sh', 18, -34], ik: { ha: [0, 0, 1] } }, { t: 82, n: 76, ua: 0, fa: 0, th: 54, sn: -123, fd: -170, an: ['sh', 18, -35], ik: { ha: [0, 0, 1] } }], props: [floor], dur: 3000 });

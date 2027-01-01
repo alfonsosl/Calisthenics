@@ -1396,6 +1396,352 @@ code.url { background: var(--bg2); border: 1px solid var(--line); border-radius:
 }
 .wo-safe-list li + li { margin-top: 4px; }
 
+/* ---------- Controles de material mínimo, sesiones rápidas y progreso ---------- */
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.chip-row .chip,
+.sm-chip {
+  min-height: 44px;
+}
+.adapted-badge.noeq {
+  background: var(--badge-l1-bg);
+  color: var(--badge-l1-fg);
+}
+
+/* Presets de material en 1 toque */
+.preset-grid {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.preset-btn {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 58px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background .15s, border-color .15s;
+}
+.preset-btn .ico {
+  font-size: 22px;
+  width: 30px;
+  text-align: center;
+  flex: none;
+}
+.preset-btn b {
+  display: block;
+  font-size: 14.5px;
+  line-height: 1.25;
+}
+.preset-btn .tiny {
+  display: block;
+  margin-top: 2px;
+}
+.preset-btn .check {
+  margin-left: auto;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 800;
+  flex: none;
+}
+.preset-btn.on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--card));
+}
+.preset-btn.on .check {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+.preset-btn:active { background: var(--card2); }
+
+/* Sesiones rápidas sin material */
+.quick-grid {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.quick-card {
+  width: 100%;
+  min-height: 60px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 12px 14px;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background .15s, border-color .15s;
+}
+button.quick-card:active {
+  background: var(--card2);
+  border-color: var(--accent);
+}
+.quick-card.sheet-mode {
+  cursor: default;
+  background: var(--card);
+}
+.quick-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.quick-head b {
+  display: block;
+  font-size: 15px;
+  line-height: 1.25;
+}
+.quick-ico {
+  font-size: 22px;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: var(--bg2);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.quick-meta {
+  display: block;
+  font-size: 12.5px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.quick-play {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 16%, var(--card2));
+  color: var(--badge-l1-fg);
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  flex: none;
+}
+.quick-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+.quick-banner {
+  width: 100%;
+  min-height: 54px;
+  text-align: left;
+  cursor: pointer;
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  transition: background .15s, border-color .15s;
+}
+.quick-banner:active {
+  background: var(--card2);
+  border-color: var(--accent);
+}
+.quick-link {
+  color: var(--accent);
+  font-weight: 700;
+  font-size: 13.5px;
+  white-space: nowrap;
+  flex: none;
+}
+
+/* Consejo para entrenar en casa sin material */
+.home-tip {
+  background: color-mix(in srgb, var(--food) 11%, var(--bg2));
+  border-left: 3px solid var(--food);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin: 0 0 14px;
+}
+.home-tip b {
+  display: block;
+  font-size: 13.5px;
+  color: var(--badge-l2-fg);
+  margin-bottom: 3px;
+}
+.home-tip p {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--text);
+}
+
+/* Equilibrio muscular semanal */
+.vol-row {
+  margin-bottom: 10px;
+}
+.vol-row:last-of-type {
+  margin-bottom: 12px;
+}
+.vol-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+  font-size: 13.5px;
+}
+.vol-bar {
+  height: 10px;
+  background: var(--card2);
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+.vol-bar > div {
+  height: 100%;
+  border-radius: 999px;
+  transition: width .25s ease-out;
+}
+.vol-insight {
+  margin: 0;
+  padding: 9px 12px;
+  background: var(--bg2);
+  border-left: 3px solid var(--sleep);
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--text);
+  line-height: 1.4;
+}
+
+/* Mapa visual de progresiones */
+.prog-card {
+  min-width: 0;
+  overflow: hidden;
+}
+.prog-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.prog-map {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.prog-row {
+  min-width: 0;
+  overflow: hidden;
+}
+.prog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 13.5px;
+}
+.prog-nodes {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding: 2px 2px 4px;
+  max-width: 100%;
+}
+.prog-nodes::-webkit-scrollbar {
+  display: none;
+}
+.prog-node {
+  flex: 0 0 auto;
+  width: 124px;
+  min-height: 58px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--bg2);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+  transition: background .15s, border-color .15s;
+}
+.prog-node:active { transform: scale(.98); }
+.prog-node-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 750;
+}
+.prog-lvl {
+  font-variant-numeric: tabular-nums;
+}
+.prog-node-name {
+  font-size: 12px;
+  font-weight: 640;
+  line-height: 1.2;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.prog-node.done {
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg2));
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+}
+.prog-node.done .prog-node-top {
+  color: var(--badge-l1-fg);
+}
+.prog-node.cur {
+  background: color-mix(in srgb, var(--accent) 18%, var(--card));
+  border: 2px solid var(--accent);
+}
+.prog-node.cur .prog-node-top {
+  color: var(--badge-l1-fg);
+}
+.prog-node.next {
+  background: color-mix(in srgb, var(--sleep) 11%, var(--bg2));
+  border-color: color-mix(in srgb, var(--sleep) 55%, var(--line));
+}
+.prog-node.next .prog-node-top {
+  color: var(--sleep-text);
+}
+.prog-node.locked {
+  opacity: .68;
+  color: var(--muted);
+}
+
+/* Botón de guía por voz en el reproductor */
+.wo-voice-btn {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  border-radius: 11px;
+  font-size: 16px;
+}
+.wo-voice-btn.on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--card));
+  color: var(--text);
+}
+
 /* Ajustes para pantallas estrechas (360px) */
 @media (max-width: 390px) {
   .grid3 { gap: 6px; }
@@ -1403,6 +1749,8 @@ code.url { background: var(--bg2); border: 1px solid var(--line); border-radius:
   .well-tile b { font-size: 15.5px; }
   .time-pill { font-size: 12.5px; }
   .lvlbar { grid-template-columns: 92px 1fr 22px; gap: 8px; font-size: 12.5px; }
+  .wo-top { gap: 8px; }
+  .prog-node { width: 114px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
