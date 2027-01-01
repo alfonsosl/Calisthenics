@@ -39,6 +39,16 @@ const Planner = (() => {
 
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const r5 = v => Math.max(5, Math.round(v / 5) * 5);
+  const clone = obj => JSON.parse(JSON.stringify(obj));
+  function dateKeyOf(d = new Date()) {
+    const x = d instanceof Date ? d : new Date(d);
+    return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+  }
+  function getDayTargetMin(p, weekday) {
+    const raw = +(p?.dayMinutes?.[weekday] || p?.minutes || 45);
+    return clamp(Number.isFinite(raw) ? Math.round(raw) : 45, 10, 90);
+  }
+  const EXTRA_STRETCHES = ['deep_squat', 'child_pose', 'hinge_stretch', 'lat_hang', 'hamstring', 'chest_stretch', 'hip_flexor'];
 
   /* ---------- Perfil ---------- */
   function bmi(p) { return p.weight && p.height ? p.weight / Math.pow(p.height / 100, 2) : null; }
@@ -115,13 +125,494 @@ const Planner = (() => {
     return { exId: ex.id, fam: ex.fam, sets, target, rest, type: ex.type, role };
   }
 
+  function extractCurrentLevels(plan, p) {
+    const L = { ...assess(p), ...(plan && plan.levels ? plan.levels : {}) };
+    if (plan && Array.isArray(plan.days)) {
+      for (const d of plan.days) {
+        for (const it of d.items || []) {
+          const ex = EX[it.exId];
+          if (ex) L[ex.fam] = Math.max(L[ex.fam] || 1, ex.lvl);
+        }
+      }
+    }
+    return L;
+  }
+
+  function extractPreferredExercises(plan) {
+    const pref = {};
+    const firstAny = {};
+    if (!plan || !Array.isArray(plan.days)) return pref;
+    for (const d of plan.days) {
+      for (const it of d.items || []) {
+        const ex = EX[it.exId];
+        if (!ex) continue;
+        const fam = it.fam || ex.fam;
+        if (!firstAny[fam]) firstAny[fam] = it.exId;
+        if (it.role === 'main' && !pref[fam]) pref[fam] = it.exId;
+      }
+    }
+    for (const fam in firstAny) {
+      if (!pref[fam]) pref[fam] = firstAny[fam];
+    }
+    return pref;
+  }
+
+  function normalizeCooldown(ids) {
+    const valid = [...new Set((ids || []).filter(id => MOBILITY[id]))];
+    const hasBreath = valid.includes('breathing');
+    const rest = valid.filter(id => id !== 'breathing');
+    return hasBreath ? [...rest, 'breathing'] : rest;
+  }
+
+  function baseRestFor(ex, p, role) {
+    if (role === 'skill') return 120;
+    const g = GOALS[p.goal] || GOALS.salud;
+    let rest = g.rest;
+    if (ex && (ex.fam === 'core_a' || ex.fam === 'core_p' || ex.fam === 'calves')) rest = Math.min(rest, 60);
+    return rest;
+  }
+
+  function minRestFor(it, p, targetMin) {
+    const fam = it.fam || EX[it.exId]?.fam;
+    if (fam === 'core_a' || fam === 'core_p' || fam === 'calves') return 30;
+    if (p.goal === 'fuerza') return targetMin <= 20 ? 60 : 90;
+    return 35;
+  }
+
+  function pickSlotExercise(slot, p, levels, preferred, used, isMobility = false) {
+    const alt = slot.endsWith('*');
+    const fam = slot.replace('*', '');
+    let lvl = (levels[fam] || 1) - (alt ? 1 : 0);
+    if (isMobility) lvl = Math.min(lvl, 2);
+    let ex = null;
+    if (!alt && preferred[fam] && EX[preferred[fam]] && allowed(EX[preferred[fam]], p) && !used.includes(preferred[fam])) {
+      ex = EX[preferred[fam]];
+    } else {
+      ex = pick(fam, lvl, p, used);
+    }
+    if (!ex || (alt && used.includes(ex.id))) {
+      for (const fb of FALLBACK[fam] || []) {
+        ex = pick(fb, (levels[fb] || 1) - 1, p, used);
+        if (ex) break;
+      }
+    }
+    return ex ? { ex, alt } : null;
+  }
+
+  function addNextMissingSlot(day, tpl, p, levels, preferred, triedIdx) {
+    if (!tpl || !Array.isArray(tpl.slots)) return false;
+    const maxItems = tpl.slots.length + (day.items.some(it => it.role === 'skill') ? 1 : 0);
+    if (day.items.length >= maxItems) return false;
+    const used = day.items.map(it => it.exId);
+    const presentCounts = {};
+    for (const it of day.items) {
+      const fam = it.fam || EX[it.exId]?.fam;
+      const key = `${fam}${it.role === 'alt' ? '*' : ''}`;
+      presentCounts[key] = (presentCounts[key] || 0) + 1;
+    }
+    for (let i = 0; i < tpl.slots.length; i++) {
+      if (triedIdx.has(i)) continue;
+      const slot = tpl.slots[i];
+      if (presentCounts[slot] > 0) {
+        presentCounts[slot]--;
+        triedIdx.add(i);
+        continue;
+      }
+      triedIdx.add(i);
+      const picked = pickSlotExercise(slot, p, levels, preferred, used, !!tpl.mobility);
+      if (!picked) continue;
+      day.items.push(prescribe(picked.ex, p, picked.alt ? 'alt' : 'main'));
+      return true;
+    }
+    return false;
+  }
+
+  function fitDayToMinutes(day, targetMin, p, opts = {}) {
+    const tMin = clamp(Math.round(+targetMin || 45), 10, 90);
+    const light = !!opts.light;
+    const levels = opts.levels || assess(p);
+    const preferred = opts.preferred || {};
+    const tpl = DAY_TPL[day.key];
+    const wantsCond = p.goal === 'perder_grasa' || p.goal === 'resistencia' || (p.interests || []).includes('cardio');
+    const wantsMob = (p.interests || []).includes('movilidad') || p.age >= 40;
+
+    day.targetMinutes = tMin;
+    day.light = light;
+    day.items = Array.isArray(day.items) ? day.items : [];
+    const fullWarm = (tpl ? warmupFor(tpl, p) : (day.warmup || [])).filter(id => MOBILITY[id]);
+    const fullCool = normalizeCooldown(tpl ? cooldownFor(tpl, p, wantsMob) : (day.cooldown || []));
+
+    if (light) {
+      for (const it of day.items) it.sets = Math.max(2, (it.sets || 2) - 1);
+      day.finisher = null;
+      day.cooldown = normalizeCooldown([...(day.cooldown || fullCool), 'breathing']);
+    }
+
+    // Ajuste inicial de calentamiento, vuelta a la calma y finisher según duración objetivo
+    if (tMin <= 15) {
+      const warm = [lowImpact(p) ? 'march' : 'jacks', 'cat_cow'];
+      if (tMin >= 13 && tpl) {
+        const upper = tpl.slots.filter(s => /push|pull|dips/.test(s)).length;
+        const lower = tpl.slots.filter(s => /squat|hinge|calves/.test(s)).length;
+        const extra = upper >= lower ? 'arm_circles' : 'hip_circles';
+        if (MOBILITY[extra]) warm.push(extra);
+      }
+      day.warmup = [...new Set(warm.filter(id => MOBILITY[id]))];
+      const mainStretch = fullCool.find(id => id !== 'breathing') || 'hinge_stretch';
+      day.cooldown = normalizeCooldown([mainStretch, 'breathing']);
+      day.finisher = null;
+    } else if (tMin <= 25) {
+      day.warmup = fullWarm.slice(0, tMin <= 20 ? 3 : 4);
+      const stretches = fullCool.filter(id => id !== 'breathing').slice(0, 2);
+      day.cooldown = normalizeCooldown([...stretches, 'breathing']);
+      if (!light && wantsCond && tMin >= 22 && !tpl?.mobility) {
+        const baseFin = day.finisher || makeFinisher(p, levels);
+        day.finisher = { ...baseFin, rounds: 2, work: 25, rest: 15 };
+      } else {
+        day.finisher = null;
+      }
+    } else if (tMin <= 40) {
+      day.warmup = fullWarm.slice(0, tMin <= 32 ? 4 : 5);
+      const stretches = fullCool.filter(id => id !== 'breathing').slice(0, 3);
+      day.cooldown = normalizeCooldown([...stretches, 'breathing']);
+    } else {
+      day.warmup = fullWarm.slice();
+      day.cooldown = fullCool.slice();
+    }
+
+    const minEx = tMin <= 12 ? 2 : tMin <= 18 ? 3 : tMin <= 28 ? 4 : 5;
+
+    // Bucle de recorte si excede targetMin + 2
+    for (let iter = 0; iter < 60 && estimateMin(day) > tMin + 2; iter++) {
+      if (day.finisher) {
+        if (tMin <= 22 || day.finisher.rounds <= 2) day.finisher = null;
+        else day.finisher.rounds--;
+        continue;
+      }
+      const minWarm = tMin <= 15 ? 2 : 3;
+      if (day.warmup.length > minWarm) {
+        day.warmup.pop();
+        continue;
+      }
+      const minCool = tMin <= 15 ? 2 : 3;
+      if (day.cooldown.length > minCool) {
+        const hasBreath = day.cooldown.includes('breathing');
+        const nonBreath = day.cooldown.filter(id => id !== 'breathing');
+        if (nonBreath.length > (hasBreath ? minCool - 1 : minCool)) {
+          nonBreath.pop();
+          day.cooldown = hasBreath ? [...nonBreath, 'breathing'] : nonBreath;
+          continue;
+        }
+      }
+      if (day.items.length > minEx) {
+        day.items.pop();
+        continue;
+      }
+      // Reducir descansos priorizando los ejercicios con mayor descanso
+      let bestRestIdx = -1;
+      let maxRest = -1;
+      for (let i = 0; i < day.items.length; i++) {
+        const it = day.items[i];
+        const minR = minRestFor(it, p, tMin);
+        if (it.rest > minR && it.rest > maxRest) {
+          maxRest = it.rest;
+          bestRestIdx = i;
+        }
+      }
+      if (bestRestIdx >= 0) {
+        const it = day.items[bestRestIdx];
+        const minR = minRestFor(it, p, tMin);
+        const step = estimateMin(day) - tMin <= 3 ? 10 : 15;
+        it.rest = Math.max(minR, it.rest - step);
+        continue;
+      }
+      // Reducir series de atrás hacia delante
+      let reducedSet = false;
+      for (let i = day.items.length - 1; i >= 0; i--) {
+        const minSets = (tMin <= 15 && i === day.items.length - 1 && i > 0) ? 1 : 2;
+        if (day.items[i].sets > minSets) {
+          day.items[i].sets--;
+          reducedSet = true;
+          break;
+        }
+      }
+      if (reducedSet) continue;
+      if (day.items.length > 2) {
+        day.items.pop();
+        continue;
+      }
+      break;
+    }
+
+    // Bucle de expansión si falta tiempo (> 4 min) y no es sesión suave
+    const triedSlots = new Set();
+    let extraStretchIdx = 0;
+    for (let iter = 0; iter < 60 && !light && estimateMin(day) < tMin - 4; iter++) {
+      if (day.warmup.length < fullWarm.length || day.cooldown.length < fullCool.length) {
+        day.warmup = fullWarm.slice();
+        day.cooldown = fullCool.slice();
+        continue;
+      }
+      if (tpl?.mobility) {
+        if (addNextMissingSlot(day, tpl, p, levels, preferred, triedSlots)) continue;
+        break;
+      }
+      if (tpl && addNextMissingSlot(day, tpl, p, levels, preferred, triedSlots)) {
+        continue;
+      }
+      if (wantsCond && !tpl?.mobility && !day.finisher && tMin >= 25) {
+        const baseFin = makeFinisher(p, levels);
+        day.finisher = tMin < 32 ? { ...baseFin, rounds: 2, work: 25, rest: 15 } : baseFin;
+        continue;
+      }
+      if (wantsCond && !tpl?.mobility && day.finisher && tMin >= 45 && day.finisher.rounds < Math.max(3, makeFinisher(p, levels).rounds)) {
+        day.finisher.rounds++;
+        continue;
+      }
+      // Subir series equilibradas en ejercicios principales
+      const baseCap = ['fuerza', 'hipertrofia', 'habilidades'].includes(p.goal) ? 5 : 4;
+      let setIdx = -1;
+      let minSets = Infinity;
+      for (let i = 0; i < day.items.length; i++) {
+        const it = day.items[i];
+        const fam = it.fam || EX[it.exId]?.fam;
+        const isComp = !['core_a', 'core_p', 'calves'].includes(fam);
+        const cap = (tMin >= 70 && isComp) ? 5 : baseCap;
+        if (it.role !== 'alt' && it.sets < cap && it.sets < minSets) {
+          minSets = it.sets;
+          setIdx = i;
+        }
+      }
+      if (setIdx >= 0) {
+        day.items[setIdx].sets++;
+        continue;
+      }
+      if (tMin >= 50) {
+        // Subir descanso en principales (hasta +45 s sobre base del objetivo)
+        let restIdx = -1;
+        let lowestDelta = Infinity;
+        for (let i = 0; i < day.items.length; i++) {
+          const it = day.items[i];
+          if (it.role === 'alt') continue;
+          const ex = EX[it.exId];
+          const bRest = baseRestFor(ex, p, it.role);
+          const delta = it.rest - bRest;
+          if (delta < 45 && delta < lowestDelta) {
+            lowestDelta = delta;
+            restIdx = i;
+          }
+        }
+        if (restIdx >= 0) {
+          day.items[restIdx].rest += 15;
+          continue;
+        }
+        // Finisher ligero si falta >= 6 min
+        if (!tpl?.mobility && !day.finisher && tMin - estimateMin(day) >= 6) {
+          day.finisher = { ...makeFinisher(p, levels), rounds: tMin >= 75 ? 3 : 2 };
+          continue;
+        }
+        // Estiramientos extra sin repetir
+        let addedStretch = false;
+        while (extraStretchIdx < EXTRA_STRETCHES.length) {
+          const sid = EXTRA_STRETCHES[extraStretchIdx++];
+          if (MOBILITY[sid] && !day.cooldown.includes(sid)) {
+            day.cooldown = normalizeCooldown([...day.cooldown, sid]);
+            addedStretch = true;
+            break;
+          }
+        }
+        if (addedStretch) continue;
+      }
+      break;
+    }
+
+    // Ajuste fino final para mantener ±3 min en días normales (no MOB)
+    if (!tpl?.mobility) {
+      for (let i = 0; i < 40 && estimateMin(day) > tMin + 3; i++) {
+        let changed = false;
+        if (day.finisher) {
+          if (day.finisher.rounds <= 1) day.finisher = null;
+          else day.finisher.rounds--;
+          changed = true;
+        } else if (day.items.length > 2) {
+          const maxR = Math.max(...day.items.map(it => it.rest));
+          const rIdx = day.items.findIndex(it => it.rest === maxR && it.rest > 30);
+          if (rIdx >= 0) { day.items[rIdx].rest = Math.max(30, day.items[rIdx].rest - 15); changed = true; }
+          else {
+            const sIdx = day.items.findLastIndex ? day.items.findLastIndex(it => it.sets > 2) : -1;
+            let lastS = sIdx;
+            if (lastS < 0) for (let k = day.items.length - 1; k >= 0; k--) if (day.items[k].sets > 2) { lastS = k; break; }
+            if (lastS >= 0) { day.items[lastS].sets--; changed = true; }
+            else { day.items.pop(); changed = true; }
+          }
+        } else {
+          const rIdx = day.items.findIndex(it => it.rest > 30);
+          if (rIdx >= 0) { day.items[rIdx].rest = Math.max(30, day.items[rIdx].rest - 15); changed = true; }
+          else {
+            let lastS = -1;
+            for (let k = day.items.length - 1; k >= 0; k--) if (day.items[k].sets > 1) { lastS = k; break; }
+            if (lastS >= 0) { day.items[lastS].sets--; changed = true; }
+          }
+        }
+        if (!changed) break;
+      }
+
+      if (!light) {
+        const allMobIds = Object.keys(MOBILITY);
+        let mobPtr = 0;
+        for (let i = 0; i < 40 && estimateMin(day) < tMin - 3; i++) {
+          let changed = false;
+          // 1) Subir series en accesorios/restantes hasta 5 en sesiones largas
+          const altCap = tMin >= 65 ? 5 : 4;
+          let altIdx = -1;
+          let minAltS = Infinity;
+          for (let k = 0; k < day.items.length; k++) {
+            if (day.items[k].sets < altCap && day.items[k].sets < minAltS) {
+              minAltS = day.items[k].sets;
+              altIdx = k;
+            }
+          }
+          if (altIdx >= 0 && tMin >= 35) {
+            day.items[altIdx].sets++;
+            changed = true;
+          } else if (day.finisher && day.finisher.rounds < 5 && tMin >= 45) {
+            day.finisher.rounds++;
+            changed = true;
+          } else if (!day.finisher && tMin >= 50 && tMin - estimateMin(day) >= 5) {
+            day.finisher = { ...makeFinisher(p, levels), rounds: 2 };
+            changed = true;
+          } else {
+            // 2) Subir descansos en +15 s de forma equilibrada
+            let rIdx = -1;
+            let lowestDelta = Infinity;
+            for (let k = 0; k < day.items.length; k++) {
+              const it = day.items[k];
+              const ex = EX[it.exId];
+              const bRest = baseRestFor(ex, p, it.role);
+              const maxDelta = tMin >= 65 ? 90 : 45;
+              const delta = it.rest - bRest;
+              if (delta < maxDelta && delta < lowestDelta) {
+                lowestDelta = delta;
+                rIdx = k;
+              }
+            }
+            if (rIdx >= 0) {
+              day.items[rIdx].rest += 15;
+              changed = true;
+            } else {
+              // 3) Añadir movilidad extra sin repetir
+              while (mobPtr < allMobIds.length) {
+                const mid = allMobIds[mobPtr++];
+                if (MOBILITY[mid] && !day.cooldown.includes(mid) && !day.warmup.includes(mid)) {
+                  day.cooldown = normalizeCooldown([...day.cooldown, mid]);
+                  changed = true;
+                  break;
+                }
+              }
+            }
+          }
+          if (!changed) break;
+        }
+      }
+    }
+
+    return day;
+  }
+
+  function adaptDayForToday(day, targetMin, p, levels, opts = {}) {
+    const cloned = clone(day);
+    const tMin = clamp(Math.round(+targetMin || 45), 10, 90);
+    return fitDayToMinutes(cloned, tMin, p, { ...opts, levels: levels || assess(p) });
+  }
+
+  function updateSchedule(plan, p, { days, minutes, dayMinutes, dayOrder } = {}) {
+    const rawDays = Array.isArray(days) ? days : (Array.isArray(p.days) ? p.days : []);
+    const normDays = [...new Set(rawDays.map(d => Math.round(+d)).filter(d => Number.isInteger(d) && d >= 0 && d <= 6))].sort((a, b) => a - b);
+    const finalDays = normDays.length ? normDays : [0, 2, 4];
+
+    const rawMin = +(minutes ?? p.minutes ?? 45);
+    const finalMin = clamp(Number.isFinite(rawMin) ? Math.round(rawMin) : 45, 10, 90);
+
+    const srcDM = dayMinutes !== undefined ? dayMinutes : (p.dayMinutes || {});
+    const cleanedDM = {};
+    if (srcDM && typeof srcDM === 'object') {
+      for (const [k, v] of Object.entries(srcDM)) {
+        if (!/^[0-6]$/.test(k)) continue;
+        const num = +v;
+        if (Number.isFinite(num) && num > 0) cleanedDM[Number(k)] = clamp(Math.round(num), 10, 90);
+      }
+    }
+
+    p.days = finalDays;
+    p.minutes = finalMin;
+    p.dayMinutes = cleanedDM;
+
+    if (plan && Array.isArray(plan.days) && finalDays.length === plan.days.length) {
+      let ordered = plan.days.slice();
+      if (Array.isArray(dayOrder) && dayOrder.length === plan.days.length) {
+        const valid = dayOrder.every(idx => Number.isInteger(idx) && idx >= 0 && idx < plan.days.length) && new Set(dayOrder).size === plan.days.length;
+        if (valid) ordered = dayOrder.map(idx => plan.days[idx]);
+      }
+      const levels = extractCurrentLevels(plan, p);
+      plan.days = ordered.map((d, i) => {
+        const w = finalDays[i];
+        d.weekday = w;
+        const adapted = adaptDayForToday(d, getDayTargetMin(p, w), p, levels);
+        adapted.weekday = w;
+        return adapted;
+      });
+      return plan;
+    }
+
+    return generate(p, plan);
+  }
+
+  function updateDayDuration(plan, dayIndex, newMin, p) {
+    const day = plan && Array.isArray(plan.days) ? plan.days[dayIndex] : null;
+    if (!day) return null;
+    const rawMin = +newMin;
+    const mins = clamp(Number.isFinite(rawMin) ? Math.round(rawMin) : (p.minutes || 45), 10, 90);
+    p.dayMinutes = { ...(p.dayMinutes || {}), [day.weekday]: mins };
+    const adapted = adaptDayForToday(day, mins, p, plan.levels);
+    adapted.weekday = day.weekday;
+    adapted.targetMinutes = mins;
+    plan.days[dayIndex] = adapted;
+    return plan.days[dayIndex];
+  }
+
+  function moveDayToWeekday(plan, dayIndex, newWeekday, p) {
+    if (!plan || !Array.isArray(plan.days) || !plan.days[dayIndex]) return plan ? plan.days : [];
+    const targetW = clamp(Math.round(+newWeekday), 0, 6);
+    const oldW = plan.days[dayIndex].weekday;
+    if (oldW === targetW) return plan.days;
+    p.dayMinutes = { ...(p.dayMinutes || {}) };
+    const otherIdx = plan.days.findIndex((d, idx) => idx !== dayIndex && d.weekday === targetW);
+    if (otherIdx >= 0) {
+      plan.days[dayIndex].weekday = targetW;
+      plan.days[otherIdx].weekday = oldW;
+      const oldVal = p.dayMinutes[oldW];
+      const newVal = p.dayMinutes[targetW];
+      if (oldVal !== undefined) p.dayMinutes[targetW] = oldVal; else delete p.dayMinutes[targetW];
+      if (newVal !== undefined) p.dayMinutes[oldW] = newVal; else delete p.dayMinutes[oldW];
+    } else {
+      plan.days[dayIndex].weekday = targetW;
+      if (p.dayMinutes[oldW] !== undefined) {
+        p.dayMinutes[targetW] = p.dayMinutes[oldW];
+        delete p.dayMinutes[oldW];
+      }
+    }
+    plan.days.sort((a, b) => a.weekday - b.weekday);
+    p.days = plan.days.map(d => d.weekday);
+    return plan.days;
+  }
+
   /* ---------- Generación ---------- */
-  function generate(p) {
-    const L = assess(p);
+  function generate(p, existingPlan = null) {
+    const L = existingPlan ? extractCurrentLevels(existingPlan, p) : assess(p);
+    const preferred = existingPlan ? extractPreferredExercises(existingPlan) : {};
     const days = (p.days || []).slice().sort((a, b) => a - b);
     const n = clamp(days.length, 1, 7);
     const split = SPLITS[n];
-    const count = EX_BY_MIN(p.minutes || 45);
     const wantsSkill = p.goal === 'habilidades' || (p.interests || []).includes('habilidades');
     const wantsCond = p.goal === 'perder_grasa' || p.goal === 'resistencia' || (p.interests || []).includes('cardio');
     const wantsMob = (p.interests || []).includes('movilidad') || p.age >= 40;
@@ -135,27 +626,23 @@ const Planner = (() => {
         const sk = pick('skill', L.skill, p, used);
         if (sk) { items.push(prescribe(sk, p, 'skill')); used.push(sk.id); }
       }
-      const limit = tpl.mobility ? 3 : count;
+      const limit = tpl.mobility ? 3 : 8;
       for (const slot of tpl.slots) {
         if (items.length >= limit) break;
-        const alt = slot.endsWith('*');
-        const fam = slot.replace('*', '');
-        let lvl = L[fam] - (alt ? 1 : 0);
-        if (tpl.mobility) lvl = Math.min(lvl, 2);
-        let ex = pick(fam, lvl, p, used);
-        if (!ex || (alt && used.includes(ex.id))) {
-          for (const fb of FALLBACK[fam] || []) { ex = pick(fb, L[fb] - 1, p, used); if (ex) break; }
-        }
-        if (!ex) continue;
-        used.push(ex.id);
-        items.push(prescribe(ex, p, alt ? 'alt' : 'main'));
+        const picked = pickSlotExercise(slot, p, L, preferred, used, !!tpl.mobility);
+        if (!picked) continue;
+        used.push(picked.ex.id);
+        items.push(prescribe(picked.ex, p, picked.alt ? 'alt' : 'main'));
       }
       let finisher = null;
       if (wantsCond && !tpl.mobility) finisher = makeFinisher(p, L);
-      plan.days.push({
-        key, name: tpl.name || tpl.n, weekday: days[i] ?? i, items, finisher,
+      const weekday = days[i] ?? i;
+      const dayObj = {
+        key, name: tpl.name || tpl.n, weekday, items, finisher,
         warmup: warmupFor(tpl, p), cooldown: cooldownFor(tpl, p, wantsMob), mobility: !!tpl.mobility,
-      });
+      };
+      fitDayToMinutes(dayObj, getDayTargetMin(p, weekday), p, { levels: L, preferred });
+      plan.days.push(dayObj);
     });
     return plan;
   }
@@ -210,15 +697,15 @@ const Planner = (() => {
   const mobMin = ids => Math.round(ids.reduce((a, id) => a + (MOBILITY[id]?.secs || 40), 0) / 60);
 
   function estimateMin(day) {
-    let s = day.warmup.reduce((a, id) => a + (MOBILITY[id]?.secs || 40), 0);
-    s += day.cooldown.reduce((a, id) => a + (MOBILITY[id]?.secs || 40), 0);
+    let s = (day.warmup || []).reduce((a, id) => a + (MOBILITY[id]?.secs || 40), 0);
+    s += (day.cooldown || []).reduce((a, id) => a + (MOBILITY[id]?.secs || 40), 0);
     for (const it of day.items) {
       const ex = EX[it.exId];
       const work = it.type === 'time' ? (it.target[0] + it.target[1]) / 2 : (it.target[0] + it.target[1]) / 2 * 3;
-      s += it.sets * work * (ex.uni ? 2 : 1) + (it.sets - 1) * it.rest + 60;
+      s += it.sets * work * (ex && ex.uni ? 2 : 1) + Math.max(0, it.sets - 1) * it.rest + 40;
     }
-    if (day.finisher) s += day.finisher.rounds * day.finisher.ids.length * (day.finisher.work + day.finisher.rest);
-    return Math.round(s / 60);
+    if (day.finisher) s += 60 + day.finisher.rounds * day.finisher.ids.length * (day.finisher.work + day.finisher.rest);
+    return Math.max(5, Math.round(s / 60));
   }
 
   /* ---------- Progresión ---------- */
@@ -277,6 +764,7 @@ const Planner = (() => {
           if (nx) d.items[k] = { ...prescribe(nx, p, it.role), sets: it.sets };
           else if (res === 'up') it.target = it.type === 'time' ? [it.target[0] + 5, it.target[1] + 5] : [it.target[0] + 2, it.target[1] + 2];
         }
+        if (nx && plan.levels && EX[entry.exId]) plan.levels[EX[entry.exId].fam] = nx.lvl;
         change.applied = true;
       }
       if (res === 'down' && !nx) continue;
@@ -288,6 +776,7 @@ const Planner = (() => {
   function swapExercise(plan, dayIdx, itemIdx, newId, p) {
     const it = plan.days[dayIdx].items[itemIdx];
     plan.days[dayIdx].items[itemIdx] = { ...prescribe(EX[newId], p, it.role), sets: it.sets };
+    if (plan.levels && EX[newId]) plan.levels[EX[newId].fam] = EX[newId].lvl;
   }
 
   /* ---------- Recomendaciones ---------- */
@@ -306,7 +795,7 @@ const Planner = (() => {
     return { bmr: Math.round(base), tdee: Math.round(tdee), target: Math.round(target / 10) * 10, note, prot: prot.map(x => Math.round(x * refW)), water: Math.round((refW * 35 + 500) / 100) / 10 };
   }
 
-  function recommendations(p, plan, sessions) {
+  function recommendations(p, plan, sessions, wellness = null) {
     const R = [];
     const add = (cat, icon, title, text, prio = 2) => R.push({ cat, icon, title, text, prio });
     const b = bmi(p);
@@ -348,6 +837,40 @@ const Planner = (() => {
 
     // Descanso y hábitos
     if (p.sleep && p.sleep < 7) add('Hábitos', '😴', 'Duerme más', `Duermes ~${p.sleep} h. Con menos de 7 h la recuperación y la fuerza se resienten. Objetivo: 7-9 h con horario regular y sin pantallas 30-60 min antes.`, 0);
+    let hasRecentSleep = false;
+    if (wellness && wellness.days && typeof wellness.days === 'object') {
+      const last7Keys = new Set();
+      for (let i = 0; i < 7; i++) {
+        if (i === 0 && typeof U !== 'undefined' && typeof U.todayKey === 'function') {
+          last7Keys.add(U.todayKey());
+        } else {
+          const dt = new Date(now);
+          dt.setDate(dt.getDate() - i);
+          last7Keys.add(dateKeyOf(dt));
+        }
+      }
+      const sleepVals = [];
+      const waterVals = [];
+      for (const [k, d] of Object.entries(wellness.days)) {
+        if (!last7Keys.has(k) || !d) continue;
+        const sh = d.sleep && +d.sleep.hours;
+        if (Number.isFinite(sh) && sh > 0) sleepVals.push(sh);
+        const w = +d.water;
+        if (Number.isFinite(w) && w > 0) waterVals.push(w);
+      }
+      if (sleepVals.length) {
+        hasRecentSleep = true;
+        const avgSleep = sleepVals.reduce((a, x) => a + x, 0) / sleepVals.length;
+        if (avgSleep < 6.5) add('Hábitos', '😴', 'Sueño insuficiente esta semana', `Has promediado ${avgSleep.toFixed(1)} h en los últimos ${sleepVals.length} día${sleepVals.length === 1 ? '' : 's'} registrados. Con menos de 6,5 h cae la recuperación: prioriza acostarte 30-45 min antes.`, 0);
+        else if (avgSleep >= 7.5 && sleepVals.length >= 3) add('Hábitos', '🌙', 'Buen descanso semanal', `Media de ${avgSleep.toFixed(1)} h en ${sleepVals.length} días registrados. Mantén esa regularidad para consolidar tus avances.`, 2);
+      }
+      if (waterVals.length) {
+        const targetGlasses = E ? Math.max(6, Math.round(E.water * 4)) : 8;
+        const avgWater = waterVals.reduce((a, x) => a + x, 0) / waterVals.length;
+        if (avgWater < targetGlasses * 0.6) add('Nutrición', '💧', 'Hidratación baja esta semana', `Has promediado ${avgWater.toFixed(1)} vasos/día frente a un objetivo orientativo de ${targetGlasses} (~${Math.round(targetGlasses * 2.5) / 10} L). Ten agua a mano y bebe un vaso en cada comida.`, 1);
+      }
+    }
+    if (!hasRecentSleep && p.sleep >= 7) add('Hábitos', '🌙', 'Cuida la regularidad del sueño', `Duermes ~${p.sleep} h, buena base. Acuéstate y levántate a horas parecidas y evita pantallas 30-60 min antes para mejorar la calidad del descanso.`, 3);
     if (p.stress === 'high') add('Hábitos', '🧘', 'Estrés alto', 'El estrés también fatiga. En semanas malas reduce el volumen en lugar de saltarte la sesión, y termina con 2-3 min de respiración diafragmática.', 1);
     if (p.activity === 'sedentary') add('Hábitos', '🚶', 'Muévete fuera del entrenamiento', 'Suma pasos poco a poco (objetivo 7.000-10.000/día) y levántate cada 45-60 min si trabajas sentado. Mejora salud y recuperación.', 1);
     if (p.goal === 'perder_grasa') add('Hábitos', '👟', 'El NEAT importa', 'Caminar a diario quema más calorías a la semana que los finishers de alta intensidad. Combina ambos.', 2);
@@ -387,5 +910,5 @@ const Planner = (() => {
     return R.sort((a, b) => a.prio - b.prio);
   }
 
-  return { refreshMobility, mobMin, DAYS, DAYS_S, GOALS, assess, generate, prescribe, family, allowed, hasEq, pick, estimateMin, entriesFor, setVal, applyProgress, swapExercise, recommendations, energy, bmi, bmiLabel, lowImpact, nextIn, DAY_TPL };
+  return { refreshMobility, mobMin, DAYS, DAYS_S, GOALS, SPLITS, SPLIT_NAMES, assess, generate, prescribe, family, allowed, hasEq, pick, estimateMin, getDayTargetMin, fitDayToMinutes, adaptDayForToday, updateSchedule, updateDayDuration, moveDayToWeekday, extractCurrentLevels, entriesFor, setVal, applyProgress, swapExercise, recommendations, energy, bmi, bmiLabel, lowImpact, nextIn, DAY_TPL };
 })();
